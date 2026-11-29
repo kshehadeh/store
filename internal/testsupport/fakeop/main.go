@@ -101,6 +101,7 @@ var allowed = map[string][]string{
 	"item list":       {"--vault", "--tags"},
 	"item get":        {"--vault", "--reveal"},
 	"item delete":     {"--vault"},
+	"item create":     {"--category", "--title", "--tags", "--vault"},
 	"item edit":       {"--vault", "--tags", "--title"},
 	"document create": {"--vault", "--title", "--file-name", "--tags"},
 	"document edit":   {"--vault", "--title", "--file-name", "--tags"},
@@ -225,10 +226,67 @@ func run(args []string) error {
 			}
 		}
 		return errors.New("item not found")
+	case "item create":
+		if arg(pos, 2) != "-" {
+			return errors.New("expected '-' to read the item template from stdin")
+		}
+		data, err := readPipedStdin()
+		if err != nil {
+			return err
+		}
+		var tmpl struct {
+			Title    string `json:"title"`
+			Category string `json:"category"`
+			Vault    struct {
+				ID string `json:"id"`
+			} `json:"vault"`
+			Tags   []string `json:"tags"`
+			Fields []field  `json:"fields"`
+		}
+		if err := json.Unmarshal(data, &tmpl); err != nil {
+			return fmt.Errorf("invalid item template: %w", err)
+		}
+		vref := tmpl.Vault.ID
+		if f := flags["--vault"]; f != "" {
+			vref = f
+		}
+		v, err := st.vault(vref)
+		if err != nil {
+			return err
+		}
+		st.Next++
+		it := item{
+			ID:        fmt.Sprintf("item%04d", st.Next),
+			Title:     tmpl.Title,
+			Category:  tmpl.Category,
+			Vault:     v.ID,
+			Tags:      tmpl.Tags,
+			Version:   1,
+			UpdatedAt: now(),
+			Fields:    tmpl.Fields,
+		}
+		if t := flags["--title"]; t != "" {
+			it.Title = t
+		}
+		if tg := flags["--tags"]; tg != "" {
+			it.Tags = splitTags(tg)
+		}
+		st.Items = append(st.Items, it)
+		if err := st.save(); err != nil {
+			return err
+		}
+		return emit(st.listOut(it))
 	case "item edit":
 		it, err := st.find(arg(pos, 2), flags["--vault"])
 		if err != nil {
 			return err
+		}
+		if data, err := io.ReadAll(os.Stdin); err != nil {
+			return err
+		} else if len(data) > 0 {
+			if err := applyTemplate(it, data); err != nil {
+				return err
+			}
 		}
 		assignment := arg(pos, 3)
 		if assignment != "" {
@@ -416,6 +474,50 @@ func contains(list []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// applyTemplate applies an item JSON template piped to item edit, changing
+// only the title, tags, and field values present in the template.
+func applyTemplate(it *item, data []byte) error {
+	var tmpl map[string]any
+	if err := json.Unmarshal(data, &tmpl); err != nil {
+		return fmt.Errorf("invalid item template: %w", err)
+	}
+	if t, ok := tmpl["title"].(string); ok && t != "" {
+		it.Title = t
+	}
+	if tags, ok := tmpl["tags"].([]any); ok {
+		it.Tags = nil
+		for _, tg := range tags {
+			if s, ok := tg.(string); ok {
+				it.Tags = append(it.Tags, s)
+			}
+		}
+	}
+	fields, _ := tmpl["fields"].([]any)
+	for _, f := range fields {
+		fm, ok := f.(map[string]any)
+		if !ok {
+			continue
+		}
+		id, _ := fm["id"].(string)
+		purpose, _ := fm["purpose"].(string)
+		value, _ := fm["value"].(string)
+		found := false
+		for i := range it.Fields {
+			if it.Fields[i].ID == id || (purpose == "NOTES" && it.Fields[i].Purpose == "NOTES") {
+				it.Fields[i].Value = value
+				found = true
+			}
+		}
+		if !found {
+			nf := field{ID: id, Purpose: purpose, Value: value}
+			nf.Type, _ = fm["type"].(string)
+			nf.Label, _ = fm["label"].(string)
+			it.Fields = append(it.Fields, nf)
+		}
+	}
+	return nil
 }
 
 func splitTags(s string) []string {

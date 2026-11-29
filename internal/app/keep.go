@@ -82,6 +82,9 @@ func (a *App) keep(ctx context.Context, o KeepOptions) (keepResult, error) {
 	if err != nil {
 		return fail(err)
 	}
+	if o.Text {
+		return a.keepText(ctx, o, name, userTags)
+	}
 
 	p, err := a.preparePayload(o, name)
 	if err != nil {
@@ -93,7 +96,7 @@ func (a *App) keep(ctx context.Context, o KeepOptions) (keepResult, error) {
 	if o.New {
 		err = a.requireUnusedName(ctx, name)
 	} else {
-		existing, err = a.findForKeep(ctx, name)
+		existing, err = a.findForKeep(ctx, name, p.kind)
 	}
 	if err != nil {
 		return fail(err)
@@ -131,9 +134,11 @@ func (a *App) requireUnusedName(ctx context.Context, name string) error {
 	return nil
 }
 
-// findForKeep returns the managed document titled name, nil if no item has
-// that title, or an error if updating would be unsafe.
-func (a *App) findForKeep(ctx context.Context, name string) (*provider.Item, error) {
+// findForKeep returns the managed item titled name that a keep of kind may
+// replace, nil if no item has that title, or an error if updating would be
+// unsafe. Text may replace a document or a note; files and folders only a
+// document.
+func (a *App) findForKeep(ctx context.Context, name, kind string) (*provider.Item, error) {
 	items, err := a.Provider.ListItems(ctx)
 	if err != nil {
 		return nil, err
@@ -149,10 +154,19 @@ func (a *App) findForKeep(ctx context.Context, name string) (*provider.Item, err
 		return nil, nil
 	case 1:
 		m := matches[0]
-		if m.Kind != provider.KindDocument || !tags.Has(m.Tags, tags.Managed) {
+		if !tags.Has(m.Tags, tags.Managed) {
 			return nil, fmt.Errorf("%q already exists in %s as a %s that store did not create; choose a different --name", name, a.Location, m.Category)
 		}
-		return &m, nil
+		switch {
+		case kind == tags.TypeText && (m.Kind == provider.KindDocument || m.Kind == provider.KindNote):
+			return &m, nil
+		case kind != tags.TypeText && m.Kind == provider.KindDocument:
+			return &m, nil
+		case m.Kind == provider.KindNote:
+			return nil, fmt.Errorf("%q is text stored in %s; replace it with `store keep --text` or choose a different --name", name, a.Location)
+		default:
+			return nil, fmt.Errorf("%q already exists in %s as a %s that store did not create; choose a different --name", name, a.Location, m.Category)
+		}
 	default:
 		ids := make([]string, len(matches))
 		for i, m := range matches {
@@ -176,9 +190,6 @@ func (a *App) metaTags(kind, sourceDir string) []string {
 }
 
 func (a *App) preparePayload(o KeepOptions, name string) (*payload, error) {
-	if o.Text {
-		return a.textPayload(name, o.TextContent)
-	}
 	abs, err := filepath.Abs(restore.ExpandHome(o.Path))
 	if err != nil {
 		return nil, err
@@ -250,7 +261,62 @@ func folderPayload(abs string) (*payload, error) {
 	}, nil
 }
 
-func (a *App) textPayload(name string, content *string) (*payload, error) {
+// keepText stores text as a secure note. A managed document with the same
+// name, kept by an earlier store version or holding a file being replaced,
+// stays a document and only its content is replaced.
+func (a *App) keepText(ctx context.Context, o KeepOptions, name string, userTags []string) (keepResult, error) {
+	fail := func(err error) (keepResult, error) { return keepResult{}, err }
+	data, err := a.readText(o.TextContent)
+	if err != nil {
+		return fail(err)
+	}
+	result := keepResult{name: name, kind: tags.TypeText, size: int64(len(data))}
+
+	var existing *provider.Item
+	if o.New {
+		err = a.requireUnusedName(ctx, name)
+	} else {
+		existing, err = a.findForKeep(ctx, name, tags.TypeText)
+	}
+	if err != nil {
+		return fail(err)
+	}
+	result.created = existing == nil
+	meta := a.metaTags(tags.TypeText, "")
+	if existing != nil && existing.Kind == provider.KindDocument {
+		doc := provider.Document{
+			Title:       name,
+			FileName:    safeFileName(name) + ".txt",
+			Content:     bytes.NewReader(data),
+			Description: o.Description,
+			Tags:        tags.Merge(existing.Tags, userTags, meta),
+		}
+		if err := a.Provider.UpdateDocument(ctx, existing.ID, doc); err != nil {
+			return fail(err)
+		}
+		result.id = existing.ID
+		return result, nil
+	}
+	note := provider.Note{Title: name, Text: string(data), Description: o.Description}
+	if existing == nil {
+		note.Tags = tags.Merge(nil, userTags, meta)
+		if result.id, err = a.Provider.CreateNote(ctx, note); err != nil {
+			result.created = result.id != "" || errors.Is(err, provider.ErrCreatedWithoutID)
+			return result, err
+		}
+		return result, nil
+	}
+	note.Tags = tags.Merge(existing.Tags, userTags, meta)
+	if err := a.Provider.UpdateNote(ctx, existing.ID, note); err != nil {
+		return fail(err)
+	}
+	result.id = existing.ID
+	return result, nil
+}
+
+// readText returns the text to keep, from TextContent, a hidden prompt, or
+// stdin.
+func (a *App) readText(content *string) ([]byte, error) {
 	var data []byte
 	if content != nil {
 		data = []byte(*content)
@@ -272,11 +338,5 @@ func (a *App) textPayload(name string, content *string) (*payload, error) {
 	if !utf8.Valid(data) {
 		return nil, errors.New("text must be valid UTF-8; keep binary data as a file instead")
 	}
-	return &payload{
-		content:  bytes.NewReader(data),
-		fileName: safeFileName(name) + ".txt",
-		kind:     tags.TypeText,
-		size:     int64(len(data)),
-		cleanup:  func() {},
-	}, nil
+	return data, nil
 }

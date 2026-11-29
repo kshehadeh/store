@@ -18,7 +18,8 @@ func newKeep() *cobra.Command {
 
 A file is stored byte-for-byte. A folder is stored as a ZIP, including dotfiles
 and empty directories; symlinks and special files are refused. With --text,
-text is read from stdin, or from a hidden prompt when run in a terminal.
+text is stored as a secure note, read from stdin, or from a hidden prompt when
+run in a terminal.
 Use --description to set a custom text field named Description in 1Password.
 When updating an item, its description changes only if --description is given.
 

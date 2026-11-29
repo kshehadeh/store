@@ -613,7 +613,7 @@ func TestText(t *testing.T) {
 
 	a.ok(opts{stdin: "us-east-1\n"}, "keep", "--text", "--name", "region", "--tag", "project/api")
 	it := w.one("region")
-	if it.FileName != "region.txt" || !slices.Contains(it.Tags, "store/meta/type/text") {
+	if it.Category != "SECURE_NOTE" || it.FileName != "" || !slices.Contains(it.Tags, "store/meta/type/text") {
 		t.Fatalf("text item = %+v", it)
 	}
 	for _, tag := range it.Tags {
@@ -625,6 +625,18 @@ func TestText(t *testing.T) {
 	if r.stdout != "us-east-1\n" {
 		t.Fatalf("text pull stdout = %q", r.stdout)
 	}
+
+	// Re-keeping text updates the same secure note in place.
+	a.ok(opts{stdin: "us-west-2\n"}, "keep", "--text", "--name", "region")
+	if up := w.one("region"); up.ID != it.ID || up.Category != "SECURE_NOTE" {
+		t.Fatalf("text update = %+v; want same secure note %s", up, it.ID)
+	}
+	if r = b.ok(opts{}, "pull", "region"); r.stdout != "us-west-2\n" {
+		t.Fatalf("updated text pull stdout = %q", r.stdout)
+	}
+	// A file cannot replace stored text.
+	write(t, filepath.Join(a.home, "f.txt"), "data", 0o600)
+	a.fails("is text stored", opts{}, "keep", filepath.Join(a.home, "f.txt"), "--name", "region")
 
 	r = a.ok(opts{interactive: true, stdin: "s3cr3t-token\n"}, "keep", "--text", "--name", "token")
 	if !strings.Contains(r.stderr, "input hidden") {
@@ -647,7 +659,7 @@ func TestText(t *testing.T) {
 	a.fails("reserved", opts{stdin: "x"}, "keep", "--text", "--name", "x", "--tag", "meta/type/folder")
 
 	log := readFile(t, w.log)
-	for _, secret := range []string{"us-east-1", "s3cr3t-token"} {
+	for _, secret := range []string{"us-east-1", "us-west-2", "s3cr3t-token"} {
 		if strings.Contains(log, secret) {
 			t.Errorf("payload %q appeared in op arguments", secret)
 		}

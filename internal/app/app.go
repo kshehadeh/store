@@ -53,6 +53,9 @@ func typeLabel(it provider.Item) string {
 		return tags.TypeFile
 	}
 	if it.Kind == provider.KindNote {
+		if t := tags.TypeOf(it.Tags); t != "" {
+			return t
+		}
 		return "note"
 	}
 	return strings.ToLower(it.Category)

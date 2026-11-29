@@ -152,7 +152,7 @@ enables simple line-based prompts for testing when stdin is not a terminal.
 | Command | What it does |
 |---|---|
 | `store keep PATH --name NAME [--description TEXT] [--tag T]...` | Store a file byte-for-byte, or a folder as a ZIP (dotfiles and empty directories included; symlinks and special files are refused). |
-| `store keep --text --name NAME [--description TEXT] [--tag T]...` | Store text from stdin (`pbpaste \| store keep --text --name token`) or from a hidden prompt. |
+| `store keep --text --name NAME [--description TEXT] [--tag T]...` | Store text as a Secure Note, from stdin (`pbpaste \| store keep --text --name token`) or from a hidden prompt. |
 | `store list [--tag T]... [--json]` | List discoverable items with TYPE, HOST, and SOURCE columns read from their `store/meta/` tags; TAGS shows only your labels (all `meta/` tags are left out; use `--json` to see them). Never reads secret values. |
 | `store pull` | Choose from all discoverable items, most recently updated first. |
 | `store`, `store tui` | Browse stored items, view metadata, pull the selection, add an item, edit its description and tags, or rename it. |
@@ -166,7 +166,7 @@ All commands that talk to a vault accept `--connection ID` (`-c ID`) to use a
 connection other than the default, e.g. `store pull root-env -c work`.
 
 `--description` stores a custom text field named `Description` on the 1Password
-document. When updating an existing item, the field is changed only when this
+item. When updating an existing item, the field is changed only when this
 option is supplied.
 
 Pull options:
@@ -227,8 +227,10 @@ Everything `store` does is based on 1Password tags under `store/`.
 
 ### Ownership
 
-Discoverable does not mean writable. `store keep` only updates a Document that
-has `store/meta/managed/v1`. If the name belongs to any other item, or to
+Discoverable does not mean writable. `store keep` only updates an item that has
+`store/meta/managed/v1` — a Document for files and folders, a Secure Note for
+text. (Text kept by an earlier version of store lives in a Document and is
+still updated there.) If the name belongs to any other item, or to
 several items, it stops instead of overwriting or creating a duplicate. When it
 updates an item it replaces the content and the `store/meta/` tags, and keeps
 every other tag, including ones you added in 1Password.

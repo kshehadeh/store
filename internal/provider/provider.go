@@ -9,9 +9,9 @@ import (
 	"time"
 )
 
-// ErrCreatedWithoutID means a document was created, but its ID was unavailable
+// ErrCreatedWithoutID means an item was created, but its ID was unavailable
 // for a follow-up operation.
-var ErrCreatedWithoutID = errors.New("document was created, but no item ID was returned to set its description")
+var ErrCreatedWithoutID = errors.New("item was created, but no item ID was returned to set its description")
 
 // Kind describes how an item's content can be retrieved.
 type Kind string
@@ -60,6 +60,14 @@ type Document struct {
 	Content     io.Reader
 }
 
+// Note is content to create or replace as a secure note item.
+type Note struct {
+	Title       string
+	Tags        []string
+	Description *string
+	Text        string
+}
+
 // Check is one line of a status report.
 type Check struct {
 	Name   string
@@ -80,6 +88,10 @@ type Provider interface {
 	// UpdateDocument replaces the content, file name, title, and tags of a
 	// document item in a single operation.
 	UpdateDocument(ctx context.Context, id string, doc Document) error
+	// CreateNote returns the new ID even if a follow-up operation fails.
+	CreateNote(ctx context.Context, note Note) (string, error)
+	// UpdateNote replaces the text, title, and tags of a secure note item.
+	UpdateNote(ctx context.Context, id string, note Note) error
 	// RenameItem changes an item's title without changing its other fields.
 	RenameItem(ctx context.Context, id, title string) error
 	// DeleteItem deletes the item with the given ID from the configured vault.

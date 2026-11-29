@@ -246,6 +246,7 @@ type keepProvider struct {
 	provider.Provider
 	items     []provider.Item
 	created   provider.Document
+	note      provider.Note
 	content   string
 	err       error
 	partialID string
@@ -260,6 +261,20 @@ func (p *keepProvider) CreateDocument(_ context.Context, doc provider.Document) 
 	data, err := io.ReadAll(doc.Content)
 	p.created, p.content = doc, string(data)
 	return "new-id", err
+}
+
+func (p *keepProvider) UpdateDocument(_ context.Context, id string, doc provider.Document) error {
+	data, err := io.ReadAll(doc.Content)
+	p.created, p.content = doc, string(data)
+	return err
+}
+
+func (p *keepProvider) CreateNote(_ context.Context, note provider.Note) (string, error) {
+	if p.err != nil {
+		return p.partialID, p.err
+	}
+	p.note, p.content = note, note.Text
+	return "new-id", nil
 }
 
 func TestPartialAddRetriesAsEdit(t *testing.T) {
@@ -306,7 +321,24 @@ func TestKeepNew(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.id != "new-id" || !r.created || p.content != text || !tags.Has(p.created.Tags, "store/team/api") || !tags.Has(p.created.Tags, "store/meta/type/text") {
+	if r.id != "new-id" || !r.created || p.content != text || !tags.Has(p.note.Tags, "store/team/api") || !tags.Has(p.note.Tags, "store/meta/type/text") {
+		t.Fatalf("result = %+v, note = %+v, content = %q", r, p.note, p.content)
+	}
+}
+
+func TestKeepTextUpdatesManagedDocumentAsDocument(t *testing.T) {
+	// Text kept by an earlier store version lives in a document; replacing it
+	// must not convert the item to a note.
+	existing := provider.Item{ID: "doc1", Title: "token", Kind: provider.KindDocument, Tags: []string{tags.Managed, "store/meta/type/text", "store/team/api"}}
+	p := &keepProvider{items: []provider.Item{existing}}
+	a := &App{Provider: p, Hostname: "laptop"}
+	text := "replacement"
+	r, err := a.keep(context.Background(), KeepOptions{Text: true, TextContent: &text, Name: "token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.id != "doc1" || r.created || p.content != text || p.created.FileName != "token.txt" ||
+		!tags.Has(p.created.Tags, "store/team/api") || !tags.Has(p.created.Tags, "store/meta/type/text") {
 		t.Fatalf("result = %+v, document = %+v, content = %q", r, p.created, p.content)
 	}
 }

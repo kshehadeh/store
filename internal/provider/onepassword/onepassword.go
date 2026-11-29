@@ -364,6 +364,110 @@ func (a *Adapter) UpdateDocument(ctx context.Context, id string, doc provider.Do
 	return nil
 }
 
+// noteTemplate is the JSON item template piped to op so the note text never
+// appears in command arguments.
+type noteTemplate struct {
+	Title    string      `json:"title"`
+	Category string      `json:"category"`
+	Vault    vaultID     `json:"vault"`
+	Tags     []string    `json:"tags,omitempty"`
+	Fields   []noteField `json:"fields"`
+}
+
+type vaultID struct {
+	ID string `json:"id"`
+}
+
+type noteField struct {
+	ID      string `json:"id"`
+	Type    string `json:"type"`
+	Purpose string `json:"purpose,omitempty"`
+	Label   string `json:"label"`
+	Value   string `json:"value"`
+}
+
+func notesField(text string) noteField {
+	return noteField{ID: "notesPlain", Type: "STRING", Purpose: "NOTES", Label: "notesPlain", Value: text}
+}
+
+func (a *Adapter) CreateNote(ctx context.Context, note provider.Note) (string, error) {
+	tmpl, err := json.Marshal(noteTemplate{
+		Title:    note.Title,
+		Category: "SECURE_NOTE",
+		Vault:    vaultID{ID: a.vault},
+		Tags:     note.Tags,
+		Fields:   []noteField{notesField(note.Text)},
+	})
+	if err != nil {
+		return "", err
+	}
+	out, err := a.op(ctx, bytes.NewReader(tmpl), "item", "create", "-", "--format", "json")
+	if err != nil {
+		return "", err
+	}
+	var res struct {
+		ID string `json:"id"`
+	}
+	// The note already exists at this point, so unexpected output must not
+	// turn a successful create into a reported failure.
+	_ = json.Unmarshal(out, &res)
+	if res.ID == "" {
+		if note.Description != nil {
+			return "", provider.ErrCreatedWithoutID
+		}
+		return "", nil
+	}
+	if note.Description != nil {
+		if err := a.setDescription(ctx, res.ID, *note.Description); err != nil {
+			return res.ID, fmt.Errorf("note %q was created, but setting its description failed: %w", note.Title, err)
+		}
+	}
+	return res.ID, nil
+}
+
+func (a *Adapter) UpdateNote(ctx context.Context, id string, note provider.Note) error {
+	// op item edit applies a JSON template piped on stdin. Send the item's
+	// own JSON back with only the note text, title, and tags changed, so no
+	// other field is lost and the note text stays out of command arguments.
+	out, err := a.op(ctx, nil, "item", "get", id, "--vault", a.vault, "--format", "json", "--reveal")
+	if err != nil {
+		return err
+	}
+	var raw map[string]any
+	if err := json.Unmarshal(out, &raw); err != nil {
+		return fmt.Errorf("unexpected output from op item get: %w", err)
+	}
+	raw["title"] = note.Title
+	raw["tags"] = note.Tags
+	fields, _ := raw["fields"].([]any)
+	updated := false
+	for _, f := range fields {
+		fm, ok := f.(map[string]any)
+		if !ok || (fm["purpose"] != "NOTES" && fm["id"] != "notesPlain") {
+			continue
+		}
+		fm["value"] = note.Text
+		updated = true
+	}
+	if !updated {
+		fields = append(fields, notesField(note.Text))
+	}
+	raw["fields"] = fields
+	tmpl, err := json.Marshal(raw)
+	if err != nil {
+		return err
+	}
+	if _, err := a.op(ctx, bytes.NewReader(tmpl), "item", "edit", id, "--vault", a.vault); err != nil {
+		return err
+	}
+	if note.Description != nil {
+		if err := a.setDescription(ctx, id, *note.Description); err != nil {
+			return fmt.Errorf("note text was updated, but setting its description failed: %w", err)
+		}
+	}
+	return nil
+}
+
 func (a *Adapter) setDescription(ctx context.Context, id, description string) error {
 	_, err := a.op(ctx, nil, "item", "edit", id,
 		"Description[text]="+description,
