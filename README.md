@@ -129,6 +129,11 @@ and other 1Password tags are preserved. Esc clears the filter or quits, and
 Ctrl-C quits. PgUp/PgDn scroll the details pane. On narrow terminals, the panes
 stack vertically.
 
+Browser actions stay inside the UI. Destination, field, rename, and delete
+confirmation prompts appear in modals. Pull results show the full saved path
+or pulled text in a scrollable modal; Enter or Esc closes it. Actions without
+output show their status at the bottom. Ctrl-C quits, including during an action.
+
 Ctrl-N asks whether to add a file, folder, or text. Files and folders are chosen
 in a picker that starts in the current directory: type to filter, use Left and
 Right to move between folders, and press Enter to choose. Text is hidden, like
@@ -140,7 +145,8 @@ back one step.
 
 Destination and hidden-text prompts use Bubbles' text input. Enter confirms
 (an empty destination uses the displayed default); Esc or Ctrl-C cancels.
-Hidden text is never echoed, including its length. All interactive UI goes
+Hidden text is never echoed, including its length. The browser shows pulled
+text only in its result modal. Outside the browser, interactive prompts go
 to stderr so pulled content on stdout stays unchanged.
 
 Scripts should use explicit flags such as `--vault`, `--id`, `--field`,

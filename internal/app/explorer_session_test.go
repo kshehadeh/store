@@ -1,0 +1,264 @@
+package app
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/kshehadeh/store/internal/provider"
+)
+
+type sessionProvider struct {
+	provider.Provider
+	detail  provider.Detail
+	data    []byte
+	listErr error
+}
+
+func (p *sessionProvider) GetItem(context.Context, string) (provider.Detail, error) {
+	return p.detail, nil
+}
+func (p *sessionProvider) ListItems(context.Context) ([]provider.Item, error) {
+	return []provider.Item{p.detail.Item}, p.listErr
+}
+func (p *sessionProvider) DownloadDocument(_ context.Context, _ string, path string) error {
+	return os.WriteFile(path, p.data, 0o600)
+}
+func (p *sessionProvider) ReadNote(context.Context, string) (string, error) {
+	return string(p.data), nil
+}
+func (p *sessionProvider) ReadField(context.Context, string, string) (string, error) {
+	return string(p.data), nil
+}
+func (p *sessionProvider) RenameItem(_ context.Context, _ string, title string) error {
+	p.detail.Title = title
+	return nil
+}
+func (p *sessionProvider) DeleteItem(context.Context, string) error {
+	p.detail.Item = provider.Item{}
+	return nil
+}
+func (p *sessionProvider) UpdateItemMetadata(_ context.Context, _ string, description *string, tags []string) error {
+	p.detail.Description, p.detail.Tags = *description, tags
+	return nil
+}
+
+func newTestSession(t *testing.T, p *sessionProvider) (*explorerSession, chan tea.Msg) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	t.Cleanup(cancel)
+	messages := make(chan tea.Msg, 4)
+	s := &explorerSession{
+		browser: newExplorerModel("test vault", []provider.Item{p.detail.Item}, p.detail.ID, "", ""),
+		app:     &App{Provider: p},
+		ctx:     ctx,
+		send:    func(msg tea.Msg) { messages <- msg },
+	}
+	return s, messages
+}
+
+func runSessionAction(t *testing.T, s *explorerSession, messages chan tea.Msg, key tea.KeyPressMsg, answer *string, cancel bool) {
+	t.Helper()
+	_, cmd := s.Update(key)
+	if cmd == nil || !s.busy || !s.View().AltScreen || s.View().Content == "" {
+		t.Fatal("action did not stay in the browser")
+	}
+	if lipgloss.Height(s.View().Content) > s.browser.height {
+		t.Fatal("working status overflowed the terminal")
+	}
+	// An overlapping action cannot launch a second worker.
+	if _, second := s.Update(tea.KeyPressMsg{Code: 'r', Mod: tea.ModCtrl}); second != nil {
+		t.Fatal("busy browser launched another action")
+	}
+	go func() { messages <- cmd() }()
+	for {
+		select {
+		case msg := <-messages:
+			switch msg.(type) {
+			case explorerPrompt:
+				s.Update(msg)
+				if !s.View().AltScreen || s.View().Content == "" {
+					t.Fatal("prompt released the browser")
+				}
+				if cancel {
+					s.Update(keyPress(tea.KeyEscape))
+				} else {
+					if answer != nil {
+						s.Update(tea.PasteMsg{Content: *answer})
+					}
+					s.Update(keyPress(tea.KeyEnter))
+				}
+			case explorerResult:
+				s.Update(msg)
+				return
+			default:
+				t.Fatalf("action returned %T, not a result", msg)
+			}
+		case <-s.ctx.Done():
+			t.Fatal("action did not complete")
+		}
+	}
+}
+
+func keyPress(code rune) tea.KeyPressMsg { return tea.KeyPressMsg{Code: code} }
+
+func TestSessionPullResultsStayInBrowser(t *testing.T) {
+	var folder bytes.Buffer
+	z := zip.NewWriter(&folder)
+	f, _ := z.Create("config.txt")
+	f.Write([]byte("example file"))
+	z.Close()
+	for _, kind := range []string{"file", "folder", "text", "note", "field"} {
+		t.Run(kind, func(t *testing.T) {
+			dir := t.TempDir()
+			p := &sessionProvider{detail: provider.Detail{
+				Item:     provider.Item{ID: "a", Title: "Example", Kind: provider.KindDocument, Tags: []string{"store/meta/type/" + kind}},
+				FileName: "example.txt",
+			}, data: []byte("example result")}
+			var answer *string
+			path := filepath.Join(dir, "download")
+			switch kind {
+			case "file":
+				answer = &path
+			case "folder":
+				answer = &path
+				p.data = folder.Bytes()
+				p.detail.FileName = "example.zip"
+			case "note":
+				p.detail.Kind = provider.KindNote
+			case "field":
+				p.detail.Kind = provider.KindFields
+				p.detail.Fields = []provider.Field{{ID: "value", Label: "Value"}}
+			}
+			s, messages := newTestSession(t, p)
+			runSessionAction(t, s, messages, keyPress(tea.KeyEnter), answer, false)
+			if s.busy || s.result == nil || !s.View().AltScreen {
+				t.Fatal("missing pull result modal")
+			}
+			view := ansi.Strip(s.View().Content)
+			if kind == "file" || kind == "folder" {
+				if !strings.Contains(s.result.GetContent(), path) {
+					t.Fatalf("saved path missing: %s", view)
+				}
+				saved := path
+				if kind == "folder" {
+					saved = filepath.Join(path, "config.txt")
+				}
+				data, err := os.ReadFile(saved)
+				if err != nil || len(data) == 0 {
+					t.Fatalf("saved data: %q, %v", data, err)
+				}
+			} else if !strings.Contains(view, "example result") {
+				t.Fatalf("text output missing: %s", view)
+			}
+			s.Update(keyPress(tea.KeyEscape))
+			if s.result != nil || !strings.Contains(s.View().Content, "Stored items") {
+				t.Fatal("closing the modal did not return to the browser")
+			}
+			if lipgloss.Height(s.View().Content) > s.browser.height || !strings.Contains(s.View().Content, "Pulled") {
+				t.Fatal("result status is not visible within the terminal")
+			}
+		})
+	}
+}
+
+func TestSessionMutationsAndCancel(t *testing.T) {
+	for _, action := range []rune{'r', 'd', 'e'} {
+		t.Run(string(action), func(t *testing.T) {
+			p := &sessionProvider{detail: provider.Detail{Item: provider.Item{ID: "a", Title: "Example", Kind: provider.KindDocument, Tags: []string{"store/team/api"}}}}
+			s, messages := newTestSession(t, p)
+			answer := "Renamed"
+			if action == 'd' {
+				answer = "yes"
+			}
+			runSessionAction(t, s, messages, tea.KeyPressMsg{Code: action, Mod: tea.ModCtrl}, &answer, false)
+			if action == 'e' {
+				if !s.browser.editing {
+					t.Fatal("edit modal not opened")
+				}
+				s.browser.editDescriptionInput.SetValue("New description")
+				runSessionAction(t, s, messages, keyPress(tea.KeyEnter), nil, false)
+				if p.detail.Description != "New description" || s.browser.editing {
+					t.Fatal("edit did not save and close")
+				}
+			}
+			if s.result != nil || s.busy || s.browser.status == "" {
+				t.Fatalf("missing mutation status: %+v", s)
+			}
+		})
+	}
+	p := &sessionProvider{detail: provider.Detail{Item: provider.Item{ID: "a", Title: "Example", Kind: provider.KindDocument, Tags: []string{"store/team/api"}}}}
+	s, messages := newTestSession(t, p)
+	runSessionAction(t, s, messages, keyPress(tea.KeyEnter), nil, true)
+	if s.result != nil || s.browser.status != "Command canceled." {
+		t.Fatal("pull cancellation was not shown as status")
+	}
+}
+
+func TestSessionErrorRecoveryAndModalSizes(t *testing.T) {
+	p := &sessionProvider{detail: provider.Detail{Item: provider.Item{ID: "a", Title: "Example", Tags: []string{"store/team/api"}}}}
+	s, _ := newTestSession(t, p)
+	s.browser.openEdit(p.detail.Item, "draft")
+	s.complete(explorerResult{action: explorerSaveEdit, err: errors.New("save failed")})
+	if !s.browser.editing || s.browser.editDescriptionInput.Value() != "draft" || s.browser.editError != "save failed" {
+		t.Fatal("failed edit lost its form")
+	}
+	s.browser.editedDescription = "partial description"
+	s.browser.editedTags = []string{"store/team/api"}
+	s.complete(explorerResult{action: explorerCreate, created: keepResult{created: true, id: "new", name: "Created"}, refreshed: true, err: errors.New("metadata failed")})
+	if s.browser.adding() || !s.browser.editing || s.browser.editItem.ID != "new" || s.browser.editDescriptionInput.Value() != "partial description" {
+		t.Fatal("partial creation cannot be retried as an edit")
+	}
+	s.browser.editing = false
+	s.complete(explorerResult{action: explorerPull, output: strings.Repeat("long result line\n", 100) + "\x1b[31mend\x1b[0m"})
+	for _, size := range [][2]int{{120, 40}, {80, 24}, {60, 18}, {40, 12}} {
+		s.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
+		view := s.View().Content
+		if lipgloss.Width(view) > size[0] || lipgloss.Height(view) > size[1] || !strings.Contains(ansi.Strip(view), "╰") {
+			t.Fatalf("result modal overflows %v:\n%s", size, view)
+		}
+	}
+	for range 30 {
+		s.Update(keyPress(tea.KeyPgDown))
+	}
+	if !strings.Contains(s.result.View(), "end") {
+		t.Fatal("result did not scroll to the end")
+	}
+	s.Update(keyPress(tea.KeyEnter))
+	if lipgloss.Height(s.View().Content) > s.browser.height {
+		t.Fatal("closing a result overflowed the minimum terminal size")
+	}
+	reply := make(chan tea.Model, 1)
+	s.Update(explorerPrompt{model: newInputModel(strings.Repeat("Long prompt ", 30), "./example.txt", false), reply: reply})
+	for _, size := range [][2]int{{80, 24}, {40, 12}} {
+		s.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
+		view := s.View().Content
+		if lipgloss.Width(view) > size[0] || lipgloss.Height(view) > size[1] || !strings.Contains(ansi.Strip(view), "╰") {
+			t.Fatalf("prompt modal overflows %v:\n%s", size, view)
+		}
+	}
+	s.Update(keyPress(tea.KeyEscape))
+	if s.prompt != nil {
+		t.Fatal("prompt did not cancel")
+	}
+}
+
+func TestSessionRefreshFailureDoesNotRetryMutation(t *testing.T) {
+	p := &sessionProvider{detail: provider.Detail{Item: provider.Item{ID: "a", Title: "Example", Tags: []string{"store/team/api"}}}, listErr: errors.New("offline")}
+	s, messages := newTestSession(t, p)
+	answer := "New title"
+	runSessionAction(t, s, messages, tea.KeyPressMsg{Code: 'r', Mod: tea.ModCtrl}, &answer, false)
+	if p.detail.Title != "New title" || s.result == nil || !strings.Contains(s.result.View(), "Could not refresh") {
+		t.Fatal("refresh failure did not preserve successful mutation")
+	}
+}

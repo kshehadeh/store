@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	tea "charm.land/bubbletea/v2"
 	"golang.org/x/term"
 )
 
@@ -21,6 +22,7 @@ type Console struct {
 	in          *bufio.Reader
 	tty         bool
 	input       *os.File
+	runModel    func(tea.Model) (tea.Model, error)
 }
 
 func NewConsole(in *os.File, out io.Writer) *Console {

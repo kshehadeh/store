@@ -17,6 +17,9 @@ var promptStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("62")
 var hintStyle = lipgloss.NewStyle().Faint(true)
 
 func (c *Console) runTUI(m tea.Model) (tea.Model, error) {
+	if c.runModel != nil {
+		return c.runModel(m)
+	}
 	return tea.NewProgram(m, tea.WithInput(c.input), tea.WithOutput(c.Out)).Run()
 }
 

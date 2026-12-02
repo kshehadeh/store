@@ -1,0 +1,300 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"unicode"
+
+	"charm.land/bubbles/v2/viewport"
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/kshehadeh/store/internal/provider"
+)
+
+// explorerSession intercepts action and prompt completion instead of letting
+// their Quit commands release the terminal.
+type explorerSession struct {
+	browser explorerModel
+	app     *App
+	ctx     context.Context
+	send    func(tea.Msg)
+	busy    bool
+	prompt  *explorerPrompt
+	result  *viewport.Model
+}
+
+type explorerPrompt struct {
+	model tea.Model
+	reply chan tea.Model
+}
+
+type explorerResult struct {
+	action     explorerAction
+	item       provider.Item
+	items      []provider.Item
+	refreshed  bool
+	clearQuery bool
+	detail     provider.Detail
+	created    keepResult
+	status     string
+	output     string
+	err        error
+}
+
+func (s *explorerSession) Init() tea.Cmd { return s.browser.Init() }
+
+func (s *explorerSession) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case explorerPrompt:
+		s.prompt = &msg
+		s.sizePrompt()
+		return s, s.prompt.model.Init()
+	case explorerResult:
+		s.complete(msg)
+		return s, s.browser.Init()
+	case tea.WindowSizeMsg:
+		s.browser.resize(msg.Width, msg.Height)
+		s.sizePrompt()
+		s.sizeResult()
+		return s, nil
+	case tea.KeyPressMsg:
+		if msg.String() == "ctrl+c" {
+			return s, tea.Quit
+		}
+	}
+	if s.prompt != nil {
+		next, cmd := s.prompt.model.Update(msg)
+		s.prompt.model = next
+		done := false
+		switch m := next.(type) {
+		case inputModel:
+			done = m.done
+		case choiceModel:
+			done = m.done
+		}
+		if done {
+			s.prompt.reply <- next
+			s.prompt = nil
+			return s, nil
+		}
+		return s, cmd
+	}
+	if s.result != nil {
+		if key, ok := msg.(tea.KeyPressMsg); ok {
+			switch key.String() {
+			case "enter", "esc":
+				s.result = nil
+				return s, s.browser.Init()
+			}
+		}
+		var cmd tea.Cmd
+		*s.result, cmd = s.result.Update(msg)
+		return s, cmd
+	}
+	if s.busy {
+		return s, nil
+	}
+	status := s.browser.status
+	next, cmd := s.browser.Update(msg)
+	s.browser = next.(explorerModel)
+	if s.browser.status != status {
+		s.browser.resize(s.browser.width, s.browser.height)
+	}
+	if !s.browser.done || s.browser.action == explorerQuit {
+		return s, cmd
+	}
+	s.browser.done = false
+	s.busy = true
+	s.browser.status = "Working…"
+	s.browser.resize(s.browser.width, s.browser.height)
+	return s, s.actionCommand()
+}
+
+func (s *explorerSession) sizePrompt() {
+	if s.prompt == nil {
+		return
+	}
+	w := editModalInnerWidth(s.browser.width)
+	next, _ := s.prompt.model.Update(tea.WindowSizeMsg{Width: w, Height: max(1, s.browser.height-6)})
+	s.prompt.model = next
+}
+
+func (s *explorerSession) sizeResult() {
+	if s.result == nil {
+		return
+	}
+	s.result.SetWidth(editModalInnerWidth(s.browser.width))
+	s.result.SetHeight(max(1, min(14, s.browser.height-7)))
+}
+
+func (s *explorerSession) View() tea.View {
+	view := s.browser.View()
+	if s.browser.width < 40 || s.browser.height < 12 {
+		return view
+	}
+	var modal string
+	if s.prompt != nil {
+		// Wrap long prompt labels without losing the input or bottom border.
+		content := ansi.Wrap(s.prompt.model.View().Content, editModalInnerWidth(s.browser.width), "")
+		rows := strings.Split(content, "\n")
+		if len(rows) > s.browser.height-4 {
+			// Keep the input and hint visible; the full label is normally short.
+			rows = append(rows[:s.browser.height-6], rows[len(rows)-2:]...)
+		}
+		modal = s.browser.modalFrame(rows)
+	} else if s.result != nil {
+		modal = s.browser.modalFrame([]string{
+			explorerHeaderStyle.Render("Command result"),
+			s.result.View(),
+			explorerHintStyle.Render("↑↓ scroll • Enter/Esc close"),
+		})
+	}
+	if modal != "" {
+		view.Content = overlayContent(view.Content, modal, s.browser.width, s.browser.height)
+	}
+	return view
+}
+
+func (s *explorerSession) actionCommand() tea.Cmd {
+	// Read form values before starting the worker. The worker never accesses
+	// mutable browser models, which may be resized while it runs.
+	action, item := s.browser.action, s.browser.actionItem
+	description, userTags := s.browser.editedDescription, s.browser.editedTags
+	var keepOptions KeepOptions
+	if action == explorerCreate {
+		keepOptions = s.browser.addKeepOptions()
+	}
+	return func() tea.Msg {
+		var output, info bytes.Buffer
+		a := *s.app
+		a.Stdout = &output
+		a.Console = &Console{Out: &info, Interactive: true, tty: true}
+		a.Console.runModel = func(model tea.Model) (tea.Model, error) {
+			reply := make(chan tea.Model, 1)
+			s.send(explorerPrompt{model: model, reply: reply})
+			select {
+			case next := <-reply:
+				return next, nil
+			case <-s.ctx.Done():
+				return nil, s.ctx.Err()
+			}
+		}
+		r := explorerResult{action: action, item: item}
+		refresh := false
+		switch action {
+		case explorerPull:
+			r.err = a.Pull(s.ctx, PullOptions{ID: item.ID})
+			r.status = fmt.Sprintf("Pulled %q.", item.Title)
+		case explorerRename:
+			var title string
+			title, r.err = a.Console.Ask("Rename item", item.Title)
+			if r.err == nil {
+				r.err = a.Rename(s.ctx, item.ID, title)
+				refresh, r.clearQuery = r.err == nil, r.err == nil
+				r.status = fmt.Sprintf("Renamed %q.", strings.TrimSpace(title))
+			}
+		case explorerDelete:
+			var title string
+			var deleted bool
+			title, deleted, r.err = a.Delete(s.ctx, "", item.ID)
+			refresh = deleted
+			r.status = "Delete canceled."
+			if deleted {
+				r.status = fmt.Sprintf("Deleted %q.", title)
+			}
+		case explorerEdit:
+			r.detail, r.err = a.Provider.GetItem(s.ctx, item.ID)
+		case explorerSaveEdit:
+			r.err = a.EditItem(s.ctx, item.ID, description, userTags)
+			refresh = r.err == nil
+			r.status = fmt.Sprintf("Updated %q.", item.Title)
+		case explorerCreate:
+			r.created, r.err = a.keep(s.ctx, keepOptions)
+			refresh, r.clearQuery = r.created.created, r.created.created
+			r.status = fmt.Sprintf("Added %q (%s, %s).", r.created.name, r.created.kind, humanSize(r.created.size))
+		}
+		if refresh {
+			var err error
+			r.items, err = a.discover(s.ctx, nil)
+			r.refreshed = err == nil
+			// A successful mutation must not be retried if only refresh failed.
+			if err != nil {
+				r.output = fmt.Sprintf("%s\nCould not refresh items: %s", r.status, err)
+			}
+		}
+		if action == explorerPull {
+			r.output = output.String()
+			if info.Len() > 0 {
+				if r.output != "" {
+					r.output += "\n"
+				}
+				r.output += strings.TrimSpace(info.String())
+			}
+		}
+		return r
+	}
+}
+
+func (s *explorerSession) complete(r explorerResult) {
+	defer func() { s.browser.resize(s.browser.width, s.browser.height) }()
+	description, userTags := s.browser.editedDescription, s.browser.editedTags
+	s.busy = false
+	s.browser.action = explorerNoAction
+	s.browser.status = r.status
+	if errors.Is(r.err, errCancelled) {
+		s.browser.status = "Command canceled."
+		return
+	}
+	if r.err != nil && (r.action == explorerSaveEdit || r.action == explorerCreate && !r.created.created) {
+		s.browser.resumeEdit(r.err)
+		return
+	}
+	if r.refreshed {
+		selectedID := r.item.ID
+		if r.action == explorerCreate {
+			selectedID = r.created.id
+		}
+		query := s.browser.query
+		if r.clearQuery {
+			query = ""
+		}
+		w, h := s.browser.width, s.browser.height
+		s.browser = newExplorerModel(s.browser.location, r.items, selectedID, query, r.status)
+		s.browser.resize(w, h)
+	} else if r.err == nil && (r.action == explorerSaveEdit || r.action == explorerCreate) {
+		s.browser.editing = false
+		s.browser.closeAdd()
+	}
+	if r.err == nil && r.action == explorerEdit {
+		s.browser.status = ""
+		s.browser.openEdit(r.detail.Item, r.detail.Description)
+		return
+	}
+	if r.err != nil {
+		s.browser.status = "Command failed."
+		r.output = r.err.Error()
+		if r.action == explorerCreate && r.created.id != "" {
+			s.browser.add = addFlow{}
+			s.browser.editCreatedItem(r.created, description, userTags, r.err)
+			return
+		}
+	}
+	if r.output != "" {
+		v := viewport.New()
+		v.SoftWrap = true
+		// Pulled secrets may contain terminal controls. Show text, not escape
+		// sequences, and keep it only in the dismissible result modal.
+		v.SetContent(strings.Map(func(r rune) rune {
+			if unicode.IsControl(r) && r != '\n' && r != '\t' {
+				return -1
+			}
+			return r
+		}, ansi.Strip(r.output)))
+		s.result = &v
+		s.sizeResult()
+	}
+}

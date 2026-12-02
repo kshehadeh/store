@@ -243,11 +243,15 @@ func (m explorerModel) frameParts() (header, footer string, bodyHeight int) {
 		ansi.Truncate(m.filter.View(), width, ""),
 	)
 	status := singleLine(m.status)
-	footerLines := []string{
-		explorerHintStyle.Width(width).Render("↑↓ select  Enter pull  Ctrl+N add  Ctrl+E edit  Ctrl+R rename  Ctrl+D delete  Esc clear/quit"),
+	hints := "↑↓ select  Enter pull  Ctrl+N add  Ctrl+E edit  Ctrl+R rename  Ctrl+D delete  Esc clear/quit"
+	if width < 60 {
+		hints = "↑↓ Enter pull Ctrl+N add Ctrl+E edit\nCtrl+R rename Ctrl+D delete Esc quit"
 	}
-	if status != "" {
-		footerLines = append(footerLines, lipgloss.NewStyle().Width(width).Render(ansi.Truncate(status, width, "…")))
+	// The status row is always reserved so status changes never shift the
+	// panes; shifting frames leaves stale cells in some terminals.
+	footerLines := []string{
+		explorerHintStyle.Width(width).Render(hints),
+		lipgloss.NewStyle().Width(width).Render(ansi.Truncate(status, width, "…")),
 	}
 	footer = lipgloss.JoinVertical(lipgloss.Left, footerLines...)
 	return header, footer, max(1, m.height-lipgloss.Height(header)-lipgloss.Height(footer))
@@ -366,8 +370,8 @@ func (m explorerModel) panes(bodyHeight int) string {
 	return lipgloss.JoinVertical(lipgloss.Left, left, right)
 }
 
-// TUI opens an interactive item browser. Actions run after the browser
-// releases the terminal, then the browser resumes with refreshed metadata.
+// TUI keeps one terminal program running while actions and prompts are handled
+// inside the browser.
 func (a *App) TUI(ctx context.Context) error {
 	if a.Console == nil || !a.Console.tty {
 		return errors.New("store tui requires an interactive terminal")
@@ -376,117 +380,15 @@ func (a *App) TUI(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-
-	selectedID, query, status := "", "", ""
-	var pendingEditItem *provider.Item
-	pendingEditDescription := ""
-	var resume *explorerModel
-	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		model := newExplorerModel(a.Location, items, selectedID, query, status)
-		if pendingEditItem != nil {
-			model.openEdit(*pendingEditItem, pendingEditDescription)
-			pendingEditItem = nil
-		}
-		if resume != nil {
-			model, resume = *resume, nil
-		}
-		result, err := a.Console.runTUI(model)
-		if err != nil {
-			return err
-		}
-		model = result.(explorerModel)
-		if model.action == explorerQuit || model.action == explorerNoAction {
-			return nil
-		}
-		selectedID = model.actionItem.ID
-		query = model.query
-		switch model.action {
-		case explorerPull:
-			err = a.Pull(ctx, PullOptions{ID: model.actionItem.ID})
-			if err != nil {
-				status = err.Error()
-			} else {
-				status = fmt.Sprintf("Pulled %q.", model.actionItem.Title)
-			}
-		case explorerDelete:
-			title, deleted, deleteErr := a.Delete(ctx, "", model.actionItem.ID)
-			if deleteErr != nil {
-				status = deleteErr.Error()
-				continue
-			}
-			if !deleted {
-				status = "Delete canceled."
-				continue
-			}
-			items, err = a.discover(ctx, nil)
-			if err != nil {
-				return err
-			}
-			status = fmt.Sprintf("Deleted %q.", title)
-		case explorerRename:
-			title, askErr := a.Console.Ask("Rename item", model.actionItem.Title)
-			if askErr != nil {
-				status = askErr.Error()
-				continue
-			}
-			err = a.Rename(ctx, model.actionItem.ID, title)
-			if err != nil {
-				status = err.Error()
-				continue
-			}
-			items, err = a.discover(ctx, nil)
-			if err != nil {
-				return err
-			}
-			query = ""
-			status = fmt.Sprintf("Renamed %q.", strings.TrimSpace(title))
-		case explorerEdit:
-			detail, getErr := a.Provider.GetItem(ctx, model.actionItem.ID)
-			if getErr != nil {
-				status = getErr.Error()
-				continue
-			}
-			item := detail.Item
-			pendingEditItem = &item
-			pendingEditDescription = detail.Description
-		case explorerSaveEdit:
-			err = a.EditItem(ctx, model.actionItem.ID, model.editedDescription, model.editedTags)
-			if err != nil {
-				model.resumeEdit(err)
-				resume = &model
-				continue
-			}
-			items, err = a.discover(ctx, nil)
-			if err != nil {
-				return err
-			}
-			status = fmt.Sprintf("Updated %q.", model.actionItem.Title)
-		case explorerCreate:
-			result, keepErr := a.keep(ctx, model.addKeepOptions())
-			if keepErr != nil && !result.created {
-				// Reopen the same modal so nothing has to be entered again.
-				model.resumeEdit(keepErr)
-				resume = &model
-				continue
-			}
-			items, err = a.discover(ctx, nil)
-			if err != nil {
-				return err
-			}
-			selectedID, query = result.id, ""
-			if keepErr != nil {
-				status = keepErr.Error()
-				if result.id != "" {
-					edit := newExplorerModel(a.Location, items, selectedID, query, status)
-					edit.editCreatedItem(result, model.editedDescription, model.editedTags, keepErr)
-					resume = &edit
-				}
-				continue
-			}
-			status = fmt.Sprintf("Added %q (%s, %s).", result.name, result.kind, humanSize(result.size))
-		}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	model := &explorerSession{
+		browser: newExplorerModel(a.Location, items, "", "", ""),
+		app:     a,
+		ctx:     ctx,
 	}
+	program := tea.NewProgram(model, tea.WithContext(ctx), tea.WithInput(a.Console.input), tea.WithOutput(a.Console.Out))
+	model.send = program.Send
+	_, err = program.Run()
+	return err
 }
