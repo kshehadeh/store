@@ -131,7 +131,12 @@ stack vertically.
 
 Browser actions stay inside the UI. Destination, field, rename, and delete
 confirmation prompts appear in modals. Pull results show the full saved path
-or pulled text in a scrollable modal; Enter or Esc closes it. Actions without
+or pulled text in a scrollable modal; Enter or Esc closes it. Press `c` in a
+text result modal to copy the full original text to the system clipboard.
+Copying shows success or failure without closing the modal. The clipboard
+is not cleared when the modal closes; clipboard managers may retain copied
+secrets. On Linux, install `wl-clipboard` (Wayland), `xclip`, or `xsel` (X11)
+and run with access to the desktop clipboard. Actions without
 output show their status at the bottom. Ctrl-C quits, including during an action.
 
 Ctrl-N asks whether to add a file, folder, or text. Files and folders are chosen

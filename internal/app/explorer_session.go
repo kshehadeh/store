@@ -10,6 +10,7 @@ import (
 
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
+	"github.com/atotto/clipboard"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/kshehadeh/store/internal/provider"
@@ -18,13 +19,26 @@ import (
 // explorerSession intercepts action and prompt completion instead of letting
 // their Quit commands release the terminal.
 type explorerSession struct {
-	browser explorerModel
-	app     *App
-	ctx     context.Context
-	send    func(tea.Msg)
-	busy    bool
-	prompt  *explorerPrompt
-	result  *viewport.Model
+	browser  explorerModel
+	app      *App
+	ctx      context.Context
+	send     func(tea.Msg)
+	busy     bool
+	prompt   *explorerPrompt
+	result   *explorerResultModal
+	copyText func(string) error
+}
+
+type explorerResultModal struct {
+	viewport.Model
+	text    *string
+	status  string
+	copying bool
+}
+
+type explorerCopyResult struct {
+	modal *explorerResultModal
+	err   error
 }
 
 type explorerPrompt struct {
@@ -42,6 +56,7 @@ type explorerResult struct {
 	created    keepResult
 	status     string
 	output     string
+	text       *string
 	err        error
 }
 
@@ -49,6 +64,16 @@ func (s *explorerSession) Init() tea.Cmd { return s.browser.Init() }
 
 func (s *explorerSession) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case explorerCopyResult:
+		// A copy may finish after the user closes or replaces its modal.
+		if s.result == msg.modal {
+			s.result.copying = false
+			s.result.status = "Copied to clipboard."
+			if msg.err != nil {
+				s.result.status = "Copy failed. Try again."
+			}
+		}
+		return s, nil
 	case explorerPrompt:
 		s.prompt = &msg
 		s.sizePrompt()
@@ -86,13 +111,26 @@ func (s *explorerSession) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if s.result != nil {
 		if key, ok := msg.(tea.KeyPressMsg); ok {
 			switch key.String() {
+			case "c":
+				if s.result.text == nil || s.result.copying {
+					return s, nil
+				}
+				modal, text := s.result, *s.result.text
+				write := s.copyText
+				if write == nil {
+					write = clipboard.WriteAll
+				}
+				modal.copying, modal.status = true, "Copying…"
+				return s, func() tea.Msg {
+					return explorerCopyResult{modal: modal, err: write(text)}
+				}
 			case "enter", "esc":
 				s.result = nil
 				return s, s.browser.Init()
 			}
 		}
 		var cmd tea.Cmd
-		*s.result, cmd = s.result.Update(msg)
+		s.result.Model, cmd = s.result.Model.Update(msg)
 		return s, cmd
 	}
 	if s.busy {
@@ -147,10 +185,21 @@ func (s *explorerSession) View() tea.View {
 		}
 		modal = s.browser.modalFrame(rows)
 	} else if s.result != nil {
+		header := "Command result"
+		if s.result.status != "" {
+			header = s.result.status
+		}
+		hint := "↑↓ scroll • Enter/Esc close"
+		if s.result.text != nil {
+			hint = "c copy • " + hint
+			if ansi.StringWidth(hint) > editModalInnerWidth(s.browser.width) {
+				hint = "c copy • ↑↓ scroll • Esc close"
+			}
+		}
 		modal = s.browser.modalFrame([]string{
-			explorerHeaderStyle.Render("Command result"),
+			explorerHeaderStyle.Render(header),
 			s.result.View(),
-			explorerHintStyle.Render("↑↓ scroll • Enter/Esc close"),
+			explorerHintStyle.Render(hint),
 		})
 	}
 	if modal != "" {
@@ -228,6 +277,12 @@ func (s *explorerSession) actionCommand() tea.Cmd {
 		}
 		if action == explorerPull {
 			r.output = output.String()
+			// Only successful text pulls write to stdout. File/folder pulls
+			// report saved paths through Console instead.
+			if r.err == nil && info.Len() == 0 {
+				text := r.output
+				r.text = &text
+			}
 			if info.Len() > 0 {
 				if r.output != "" {
 					r.output += "\n"
@@ -283,7 +338,7 @@ func (s *explorerSession) complete(r explorerResult) {
 			return
 		}
 	}
-	if r.output != "" {
+	if r.output != "" || r.text != nil {
 		v := viewport.New()
 		v.SoftWrap = true
 		// Pulled secrets may contain terminal controls. Show text, not escape
@@ -294,7 +349,10 @@ func (s *explorerSession) complete(r explorerResult) {
 			}
 			return r
 		}, ansi.Strip(r.output)))
-		s.result = &v
+		s.result = &explorerResultModal{Model: v}
+		if r.err == nil && r.action == explorerPull {
+			s.result.text = r.text
+		}
 		s.sizeResult()
 	}
 }

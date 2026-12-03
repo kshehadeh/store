@@ -161,6 +161,10 @@ func TestSessionPullResultsStayInBrowser(t *testing.T) {
 			} else if !strings.Contains(view, "example result") {
 				t.Fatalf("text output missing: %s", view)
 			}
+			copyable := kind != "file" && kind != "folder"
+			if (s.result.text != nil) != copyable || strings.Contains(view, "c copy") != copyable {
+				t.Fatal("copy is not limited to text results")
+			}
 			s.Update(keyPress(tea.KeyEscape))
 			if s.result != nil || !strings.Contains(s.View().Content, "Stored items") {
 				t.Fatal("closing the modal did not return to the browser")
@@ -169,6 +173,112 @@ func TestSessionPullResultsStayInBrowser(t *testing.T) {
 				t.Fatal("result status is not visible within the terminal")
 			}
 		})
+	}
+}
+
+func TestSessionCopiesOriginalText(t *testing.T) {
+	for _, kind := range []provider.Kind{provider.KindDocument, provider.KindNote, provider.KindFields} {
+		t.Run(string(kind), func(t *testing.T) {
+			payload := "  first\tline\r\n" + strings.Repeat("line\n", 100) + "\x1b[31mlast\x1b[0m  \n"
+			p := &sessionProvider{detail: provider.Detail{
+				Item:   provider.Item{ID: "a", Title: "Example", Kind: kind, Tags: []string{"store/meta/type/text"}},
+				Fields: []provider.Field{{ID: "value", Label: "Value"}},
+			}, data: []byte(payload)}
+			s, messages := newTestSession(t, p)
+			runSessionAction(t, s, messages, keyPress(tea.KeyEnter), nil, false)
+			if strings.Contains(s.result.GetContent(), "\x1b") {
+				t.Fatal("display contains terminal escape sequences")
+			}
+			for range 30 {
+				s.Update(keyPress(tea.KeyPgDown))
+			}
+			calls := 0
+			s.copyText = func(text string) error {
+				calls++
+				if text != payload {
+					t.Fatal("copy changed or truncated the original text")
+				}
+				return nil
+			}
+			modal := s.result
+			_, cmd := s.Update(keyPress('c'))
+			if cmd == nil || !modal.copying || modal.status != "Copying…" {
+				t.Fatal("copy did not start")
+			}
+			if _, duplicate := s.Update(keyPress('c')); duplicate != nil {
+				t.Fatal("overlapping copy was started")
+			}
+			s.Update(cmd())
+			if calls != 1 || s.result != modal || modal.copying || !strings.Contains(s.View().Content, "Copied to clipboard.") {
+				t.Fatal("copy did not report success and keep the modal open")
+			}
+			s.copyText = func(string) error { return errors.New("clipboard unavailable: " + payload) }
+			_, cmd = s.Update(keyPress('c'))
+			s.Update(cmd())
+			if modal.copying || !strings.Contains(modal.status, "Copy failed.") || strings.Contains(modal.status, payload) {
+				t.Fatal("copy failure feedback is missing or exposes the secret")
+			}
+			for _, size := range [][2]int{{120, 40}, {80, 24}, {60, 18}, {40, 12}} {
+				s.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
+				if view := s.View().Content; lipgloss.Width(view) > size[0] || lipgloss.Height(view) > size[1] {
+					t.Fatalf("copy feedback overflows %v", size)
+				}
+			}
+			s.copyText = func(string) error { return nil }
+			_, cmd = s.Update(keyPress('c'))
+			s.Update(keyPress(tea.KeyEnter))
+			if s.result != nil || strings.Contains(s.View().Content, "first") {
+				t.Fatal("dismissed modal retained the secret")
+			}
+			s.complete(explorerResult{output: "Another result"})
+			s.Update(cmd())
+			if s.result.status != "" {
+				t.Fatal("late copy feedback changed a different modal")
+			}
+			s.Update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
+		})
+	}
+}
+
+func TestSessionCannotCopyNonTextResults(t *testing.T) {
+	for _, result := range []explorerResult{
+		{action: explorerPull, output: "Saved to /example"},
+		{action: explorerPull, output: "partial", err: errors.New("pull failed")},
+		{action: explorerRename, output: "Could not refresh"},
+	} {
+		s, _ := newTestSession(t, &sessionProvider{})
+		s.complete(result)
+		s.copyText = func(string) error {
+			t.Fatal("non-text result was copied")
+			return nil
+		}
+		if _, cmd := s.Update(keyPress('c')); cmd != nil || s.result.text != nil || strings.Contains(s.View().Content, "c copy") {
+			t.Fatal("non-text result offers copying")
+		}
+	}
+}
+
+func TestSessionCopiesEmptyText(t *testing.T) {
+	p := &sessionProvider{detail: provider.Detail{Item: provider.Item{
+		ID: "a", Title: "Empty note", Kind: provider.KindNote, Tags: []string{"store/notes"},
+	}}}
+	s, messages := newTestSession(t, p)
+	runSessionAction(t, s, messages, keyPress(tea.KeyEnter), nil, false)
+	if s.result == nil || s.result.text == nil {
+		t.Fatal("empty text has no copyable modal")
+	}
+	copied := false
+	s.copyText = func(text string) error {
+		copied = true
+		if text != "" {
+			t.Fatal("empty text changed")
+		}
+		return nil
+	}
+	_, cmd := s.Update(keyPress('c'))
+	s.Update(cmd())
+	if !copied {
+		t.Fatal("empty text was not copied")
 	}
 }
 
