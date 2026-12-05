@@ -29,6 +29,8 @@ type KeepOptions struct {
 	Description *string
 	// New refuses to keep over an existing item with the same name.
 	New bool
+	// replaceID targets an existing item without permitting creation or type changes.
+	replaceID string
 }
 
 type keepResult struct {
@@ -96,7 +98,7 @@ func (a *App) keep(ctx context.Context, o KeepOptions) (keepResult, error) {
 	if o.New {
 		err = a.requireUnusedName(ctx, name)
 	} else {
-		existing, err = a.findForKeep(ctx, name, p.kind)
+		existing, err = a.keepTarget(ctx, o, name, p.kind)
 	}
 	if err != nil {
 		return fail(err)
@@ -276,7 +278,7 @@ func (a *App) keepText(ctx context.Context, o KeepOptions, name string, userTags
 	if o.New {
 		err = a.requireUnusedName(ctx, name)
 	} else {
-		existing, err = a.findForKeep(ctx, name, tags.TypeText)
+		existing, err = a.keepTarget(ctx, o, name, tags.TypeText)
 	}
 	if err != nil {
 		return fail(err)

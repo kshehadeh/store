@@ -25,6 +25,7 @@ const (
 	addChoosePath
 	addEnterText
 	addEnterDetails
+	addConfirmReplace
 )
 
 var addKinds = []string{tags.TypeFile, tags.TypeFolder, tags.TypeText}
@@ -39,6 +40,9 @@ type addFlow struct {
 	text      textarea.Model
 	showText  bool
 	textErr   string
+	replacing *provider.Item
+	confirm   inputModel
+	err       string
 }
 
 func (f addFlow) kind() string { return addKinds[f.kindIndex] }
@@ -126,6 +130,13 @@ func (m *explorerModel) backToAddSource() {
 }
 
 func (m *explorerModel) openAddDetails() {
+	if m.add.replacing != nil {
+		m.add.step = addConfirmReplace
+		m.add.confirm = newInputModel("Type yes to replace the content", "", false)
+		m.add.showText = false
+		m.resizeAdd()
+		return
+	}
 	m.add.step = addEnterDetails
 	name := ""
 	if m.add.kind() != tags.TypeText {
@@ -174,7 +185,14 @@ func (m explorerModel) updateAdd(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.finish(explorerQuit)
 			return m, tea.Quit
 		case "esc":
-			if m.add.step == addChooseType {
+			if m.add.replacing != nil {
+				if m.add.step == addConfirmReplace {
+					m.backToAddSource()
+					m.add.err = ""
+				} else {
+					m.closeAdd()
+				}
+			} else if m.add.step == addChooseType {
 				m.closeAdd()
 			} else {
 				m.add = addFlow{step: addChooseType, kindIndex: m.add.kindIndex}
@@ -204,6 +222,19 @@ func (m explorerModel) updateAdd(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case addEnterText:
 		cmd = m.updateAddText(msg)
+	case addConfirmReplace:
+		next, nextCmd := m.add.confirm.Update(msg)
+		m.add.confirm = next.(inputModel)
+		cmd = nextCmd
+		if m.add.confirm.done {
+			if m.add.confirm.value() != "yes" {
+				m.add.confirm.done = false
+				m.add.err = "Type yes to confirm, or Esc to go back."
+				return m, nil
+			}
+			m.action, m.actionItem, m.done = explorerReplace, *m.add.replacing, true
+			return m, tea.Quit
+		}
 	}
 	return m, cmd
 }
@@ -244,6 +275,10 @@ func (m explorerModel) addBodyHeight() int { return max(1, min(m.height, 20)-7) 
 
 func (m *explorerModel) resizeAdd() {
 	width := editModalInnerWidth(m.width)
+	if m.add.step == addConfirmReplace {
+		m.add.confirm.input.SetWidth(max(1, width-4))
+		return
+	}
 	switch {
 	case m.add.kind() == tags.TypeText && m.add.step >= addEnterText:
 		m.add.text.SetWidth(width)
@@ -268,6 +303,17 @@ func (m explorerModel) addModalView() string {
 
 	var rows []string
 	switch m.add.step {
+	case addConfirmReplace:
+		rows = []string{
+			explorerHeaderStyle.Render("Replace content"),
+			fit(m.add.replacing.Title),
+			fit(m.addSourceRow(width)),
+			fit("The existing content will be replaced."),
+			"Type yes to confirm:",
+			m.add.confirm.input.View(),
+			fit(m.add.err),
+			hint("Enter replace • Esc back"),
+		}
 	case addChooseType:
 		rows = []string{explorerHeaderStyle.Render("Add item")}
 		for i, kind := range addKinds {
@@ -306,6 +352,9 @@ func (m explorerModel) addModalView() string {
 			fit(m.add.textErr),
 			hint("Enter next • Ctrl+T " + toggle + " • Esc back • Ctrl+J newline"),
 		}
+	}
+	if m.add.replacing != nil && m.add.step != addConfirmReplace {
+		rows[0] = explorerHeaderStyle.Render(fit("Replace " + m.add.replacing.Title + " (" + m.add.kind() + ")"))
 	}
 	return m.modalFrame(rows)
 }

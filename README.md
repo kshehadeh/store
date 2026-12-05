@@ -124,7 +124,7 @@ filter or cancels; Ctrl-C cancels at any time.
 stored items. Type at the top to
 filter; the right pane shows item metadata without reading secret values. Use
 Enter to pull the selection, Ctrl-N to add an item, Ctrl-E to edit the
-selection's description and store tags, Ctrl-R to rename it, or Ctrl-D to delete it after confirmation. The Edit modal changes store tags only; automatic metadata
+selection's description and store tags, Ctrl-U to replace its content, Ctrl-R to rename it, or Ctrl-D to delete it after confirmation. The Edit modal changes store tags only; automatic metadata
 and other 1Password tags are preserved. Esc clears the filter or quits, and
 Ctrl-C quits. PgUp/PgDn scroll the details pane. On narrow terminals, the panes
 stack vertically.
@@ -148,6 +148,15 @@ add the text as a file. Other unsupported control characters are refused. You th
 description, and store tags. Adding never replaces an existing item; Esc goes
 back one step.
 
+Ctrl-U replaces the selected store-managed file, folder, or text item. Choose
+a new file or folder of the same type, or enter new text (hidden by default),
+then type `yes` to confirm. Esc goes back from confirmation or cancels from
+the source prompt. Replacement targets the selected item by ID, even when
+names are duplicated. It preserves the name, description, and user tags;
+automatic metadata reflects the new source. It never creates an item or edits
+content on items tagged by hand. Failed saves keep the replacement input for
+retry; successful saves return to the browser.
+
 Destination and hidden-text prompts use Bubbles' text input. Enter confirms
 (an empty destination uses the displayed default); Esc or Ctrl-C cancels.
 Hidden text is never echoed, including its length. The browser shows pulled
@@ -166,7 +175,7 @@ enables simple line-based prompts for testing when stdin is not a terminal.
 | `store keep --text --name NAME [--description TEXT] [--tag T]...` | Store text as a Secure Note, from stdin (`pbpaste \| store keep --text --name token`) or from a hidden prompt. |
 | `store list [--tag T]... [--json]` | List discoverable items with TYPE, HOST, and SOURCE columns read from their `store/meta/` tags; TAGS shows only your labels (all `meta/` tags are left out; use `--json` to see them). Never reads secret values. |
 | `store pull` | Choose from all discoverable items, most recently updated first. |
-| `store`, `store tui` | Browse stored items, view metadata, pull the selection, add an item, edit its description and tags, or rename it. |
+| `store`, `store tui` | Browse stored items, pull, add, replace content, edit description and tags, rename, or delete. |
 | `store pull NAME` | Pull by exact name. |
 | `store pull --tag T [--tag T]...` | Pull by tags; choose from a list when several match. |
 | `store delete NAME` or `store delete --id ID` | Delete one discoverable item. Type `yes` to confirm. |

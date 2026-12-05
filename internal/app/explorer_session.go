@@ -216,6 +216,8 @@ func (s *explorerSession) actionCommand() tea.Cmd {
 	var keepOptions KeepOptions
 	if action == explorerCreate {
 		keepOptions = s.browser.addKeepOptions()
+	} else if action == explorerReplace {
+		keepOptions = s.browser.replaceKeepOptions()
 	}
 	return func() tea.Msg {
 		var output, info bytes.Buffer
@@ -265,6 +267,10 @@ func (s *explorerSession) actionCommand() tea.Cmd {
 			r.created, r.err = a.keep(s.ctx, keepOptions)
 			refresh, r.clearQuery = r.created.created, r.created.created
 			r.status = fmt.Sprintf("Added %q (%s, %s).", r.created.name, r.created.kind, humanSize(r.created.size))
+		case explorerReplace:
+			r.created, r.err = a.keep(s.ctx, keepOptions)
+			refresh = r.err == nil
+			r.status = fmt.Sprintf("Replaced content of %q (%s, %s).", item.Title, r.created.kind, humanSize(r.created.size))
 		}
 		if refresh {
 			var err error
@@ -304,6 +310,12 @@ func (s *explorerSession) complete(r explorerResult) {
 		s.browser.status = "Command canceled."
 		return
 	}
+	if r.err != nil && r.action == explorerReplace {
+		s.browser.add.err = r.err.Error()
+		s.browser.add.confirm = newInputModel("Type yes to replace the content", "", false)
+		s.browser.status = "Replacement failed."
+		return
+	}
 	if r.err != nil && (r.action == explorerSaveEdit || r.action == explorerCreate && !r.created.created) {
 		s.browser.resumeEdit(r.err)
 		return
@@ -320,7 +332,7 @@ func (s *explorerSession) complete(r explorerResult) {
 		w, h := s.browser.width, s.browser.height
 		s.browser = newExplorerModel(s.browser.location, r.items, selectedID, query, r.status)
 		s.browser.resize(w, h)
-	} else if r.err == nil && (r.action == explorerSaveEdit || r.action == explorerCreate) {
+	} else if r.err == nil && (r.action == explorerSaveEdit || r.action == explorerCreate || r.action == explorerReplace) {
 		s.browser.editing = false
 		s.browser.closeAdd()
 	}

@@ -27,6 +27,7 @@ const (
 	explorerEdit
 	explorerSaveEdit
 	explorerCreate
+	explorerReplace
 )
 
 type storedItem struct {
@@ -162,6 +163,9 @@ func (m explorerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "ctrl+n":
 			m.openAdd()
 			return m, nil
+		case "ctrl+u":
+			m.openReplace()
+			return m, nil
 		case "ctrl+e":
 			if !m.finish(explorerEdit) {
 				return m, nil
@@ -243,9 +247,12 @@ func (m explorerModel) frameParts() (header, footer string, bodyHeight int) {
 		ansi.Truncate(m.filter.View(), width, ""),
 	)
 	status := singleLine(m.status)
-	hints := "↑↓ select  Enter pull  Ctrl+N add  Ctrl+E edit  Ctrl+R rename  Ctrl+D delete  Esc clear/quit"
-	if width < 60 {
-		hints = "↑↓ Enter pull Ctrl+N add Ctrl+E edit\nCtrl+R rename Ctrl+D delete Esc quit"
+	hints := "↑↓ select  Enter pull  Ctrl+N add  Ctrl+U replace  Ctrl+E edit  Ctrl+R rename  Ctrl+D delete  Esc clear/quit"
+	switch {
+	case width < 64:
+		hints = "Enter pull Ctrl+N add Ctrl+E edit\nCtrl+U replace Ctrl+R rename Ctrl+D del"
+	case ansi.StringWidth(hints) > width:
+		hints = "↑↓ select  Enter pull  Ctrl+N add  Ctrl+U replace  Ctrl+E edit\nCtrl+R rename  Ctrl+D delete  Esc clear/quit"
 	}
 	// The status row is always reserved so status changes never shift the
 	// panes; shifting frames leaves stale cells in some terminals.
