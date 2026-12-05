@@ -46,12 +46,34 @@ const commands: [string, string][] = [
   ["store keep --text --name NAME", "Store text from stdin or a hidden prompt."],
   ["store list [--tag T]... [--json]", "List discoverable items. Never reads secret values."],
   ["store pull [NAME | --tag T | --id ID]", "Pull an item by name, tags, or ID — or pick from a list."],
-  ["store", "Open the two-pane browser to pull, add, edit, rename, or delete items."],
+  ["store", "Open the two-pane browser to pull, add, replace, edit, rename, or delete items."],
   ["store delete NAME", "Delete one item after you type yes."],
   ["store connection add|list|default|remove", "Manage named vault connections."],
   ["store status", "Check configuration, sign-in, and vault access."],
   ["store update [--check]", "Install the latest verified release in place."],
 ];
+
+const keys: [string, string][] = [
+  ["type", "Filter the list."],
+  ["↑ ↓", "Move the selection."],
+  ["Enter", "Pull the selected item."],
+  ["Ctrl-N", "Add a file, folder, or text."],
+  ["Ctrl-U", "Replace the content of a store-managed item."],
+  ["Ctrl-E", "Edit the description and store tags."],
+  ["Ctrl-R", "Rename the item."],
+  ["Ctrl-D", "Delete the item after you type yes."],
+  ["PgUp PgDn", "Scroll the details pane."],
+  ["Esc", "Clear the filter, close a modal, or quit."],
+];
+
+function Shot({ src, alt, caption }: { src: string; alt: string; caption: string }) {
+  return (
+    <figure className="shot">
+      <img src={src} alt={alt} width={1024} loading="lazy" />
+      <figcaption>{caption}</figcaption>
+    </figure>
+  );
+}
 
 export default function Home() {
   return (
@@ -69,6 +91,7 @@ export default function Home() {
           <a href="#install">install</a>
           <a href="#setup">setup</a>
           <a href="#usage">usage</a>
+          <a href="#tui">browser</a>
           <a href="#contribute">contribute</a>
           <a href={REPO}>github</a>
         </nav>
@@ -214,6 +237,67 @@ export default function Home() {
             Text is written to stdout exactly as stored, so it pipes cleanly:{" "}
             <code>pbpaste | store keep --text --name token</code>. The full reference lives in the{" "}
             <a href={`${REPO}#readme`}>README</a>.
+          </p>
+        </section>
+
+        <section id="tui">
+          <h2>the browser</h2>
+          <p>
+            Run <code>store</code> with no command (or <code>store tui</code>) to open a two-pane browser
+            for every stored item. The list is on the left. The right pane shows the selection&apos;s
+            metadata. It never reads secret values until you pull.
+          </p>
+          <Shot src="/tui/browser.png" alt="The store browser listing five items, with details for api-env" caption="Every discoverable item in the vault, with type, host, source, and tags." />
+
+          <h3>Filter as you type</h3>
+          <p>
+            Start typing to narrow the list. There is no search mode to enter. Esc clears the filter, and
+            pressing Esc again quits.
+          </p>
+          <Shot src="/tui/filter.png" alt="The browser filtered to items matching api" caption="Typing api keeps github-token and api-env." />
+
+          <h3>Pull without leaving</h3>
+          <p>
+            Enter pulls the selection. Files and folders ask for a destination in a modal and show the
+            full saved path. Text opens in a scrollable result modal. Press <code>c</code> there to copy
+            it to the clipboard.
+          </p>
+          <Shot src="/tui/pull-text.png" alt="A result modal showing pulled text with copy, scroll, and close hints" caption="Pulled text stays inside the browser; c copies it." />
+
+          <h3>Add, edit, and manage</h3>
+          <p>
+            Ctrl-N adds a file, folder, or text. Files and folders come from a picker that starts in the
+            current directory, and text is hidden as you type. You then set the name, description, and
+            tags. Adding never replaces an existing item.
+          </p>
+          <Shot src="/tui/add.png" alt="The Add item modal offering File, Folder, or Text" caption="Ctrl-N: choose what to add." />
+          <p>
+            Ctrl-E edits the description and store tags. Automatic <code>store/meta/</code> tags and tags
+            from 1Password are kept.
+          </p>
+          <Shot src="/tui/edit.png" alt="The edit modal with description and store tags fields" caption="Ctrl-E: Tab switches fields, Enter saves." />
+
+          <table>
+            <thead>
+              <tr>
+                <th>key</th>
+                <th>action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {keys.map(([key, desc]) => (
+                <tr key={key}>
+                  <td>
+                    <code>{key}</code>
+                  </td>
+                  <td>{desc}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p>
+            Actions run while the browser stays open, and Ctrl-C quits at any time. On narrow terminals the
+            panes stack vertically.
           </p>
         </section>
 
