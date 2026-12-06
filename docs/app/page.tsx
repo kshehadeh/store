@@ -254,6 +254,14 @@ export default function Home() {
             Start typing to narrow the list. There is no search mode to enter. Esc clears the filter, and
             pressing Esc again quits.
           </p>
+          <p>
+            Type <code>tag:project/api</code> to filter by tag, or combine tags with text:
+            {" "}<code>env tag:project tag:meta/type/file</code>. Every tag must match.
+            Short tags and full <code>store/</code> tags work, and parent tags match whole
+            segments, so <code>project</code> matches <code>project/api</code> but not
+            {" "}<code>projectile</code>. On the command line, use
+            {" "}<code>store list --tag project --tag meta/type/file</code>.
+          </p>
           <Shot src="/tui/filter.png" alt="The browser filtered to items matching api" caption="Typing api keeps github-token and api-env." />
 
           <h3>Pull without leaving</h3>

@@ -94,6 +94,7 @@ func newExplorerModel(location string, items []provider.Item, selectedID, query,
 	delegate.ShowDescription = false
 	delegate.SetSpacing(0)
 	itemList := list.New(listItems, delegate, 30, 12)
+	itemList.Filter = explorerFilter(items)
 	itemList.Title = fmt.Sprintf("Stored items (%d)", len(items))
 	itemList.Styles.TitleBar = itemList.Styles.TitleBar.PaddingBottom(0)
 	itemList.SetShowStatusBar(false)
@@ -104,7 +105,7 @@ func newExplorerModel(location string, items []provider.Item, selectedID, query,
 	itemList.DisableQuitKeybindings()
 	filter := textinput.New()
 	filter.Prompt = "Filter: "
-	filter.Placeholder = "Type to filter stored items"
+	filter.Placeholder = "Search text or tag:project/api"
 	filter.Focus()
 	filter.SetWidth(76)
 	if query != "" {

@@ -748,6 +748,13 @@ func TestDiscoveryAndManualItems(t *testing.T) {
 	if got := titles(b.ok(opts{}, "list", "--tag", "project/api", "--tag", "meta/type/file").stdout); !slices.Equal(got, []string{"root-env"}) {
 		t.Errorf("tag intersection = %v", got)
 	}
+	if got := titles(b.ok(opts{}, "list", "-t", "project", "-t", "notes").stdout); !slices.Equal(got, []string{"API Notes"}) {
+		t.Errorf("short tag flags = %v", got)
+	}
+	if got := b.ok(opts{}, "list", "--json", "--tag", "nothing").stdout; strings.TrimSpace(got) != "[]" {
+		t.Errorf("empty JSON tag filter = %q", got)
+	}
+	b.fails("empty segment", opts{}, "list", "--tag", "project//api")
 	// Known metadata is shown as columns; labels stay in TAGS.
 	listing := b.ok(opts{}, "list").stdout
 	header := strings.Fields(strings.SplitN(listing, "\n", 2)[0])

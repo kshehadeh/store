@@ -129,6 +129,12 @@ and other 1Password tags are preserved. Esc clears the filter or quits, and
 Ctrl-C quits. PgUp/PgDn scroll the details pane. On narrow terminals, the panes
 stack vertically.
 
+For tag-only filtering, type `tag:project/api` in the browser's filter box.
+Short and full tags work, and matching uses whole segments, just like
+`store list --tag project/api`. Space-separated `tag:` terms must all match:
+`tag:project tag:meta/type/file`. Combine them with text search, for example
+`env tag:project/api`. Esc clears the entire filter.
+
 Browser actions stay inside the UI. Destination, field, rename, and delete
 confirmation prompts appear in modals. Pull results show the full saved path
 or pulled text in a scrollable modal; Enter or Esc closes it. Press `c` in a
