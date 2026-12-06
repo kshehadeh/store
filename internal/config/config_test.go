@@ -124,3 +124,25 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 		t.Fatalf("round trip = %+v", got)
 	}
 }
+
+func TestAgentRoundTrip(t *testing.T) {
+	path := writeFile(t, `{"version":2,"default":"a","connections":{"a":{"provider":"1password","settings":{}}}}`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Agent != nil {
+		t.Fatalf("agent = %+v, want none", cfg.Agent)
+	}
+	cfg.Agent = &Agent{Command: "gemini", Args: []string{"--experimental-acp"}}
+	if err := Save(path, cfg); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Agent == nil || got.Agent.Command != "gemini" || len(got.Agent.Args) != 1 || got.Agent.Args[0] != "--experimental-acp" {
+		t.Fatalf("agent = %+v", got.Agent)
+	}
+}

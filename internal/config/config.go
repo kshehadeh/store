@@ -26,6 +26,17 @@ type Config struct {
 	Version     int                   `json:"version"`
 	Default     string                `json:"default"`
 	Connections map[string]Connection `json:"connections"`
+	// Agent is the ACP coding agent used for suggestions such as batch
+	// renames. It is optional.
+	Agent *Agent `json:"agent,omitempty"`
+}
+
+// Agent is a coding agent that speaks the Agent Client Protocol over stdio:
+// either a built-in preset found by name, or an explicit command.
+type Agent struct {
+	Preset  string   `json:"preset,omitempty"`
+	Command string   `json:"command,omitempty"`
+	Args    []string `json:"args,omitempty"`
 }
 
 var ErrNotConfigured = errors.New("store is not set up on this computer; run `store connection add` (or `store setup`)")

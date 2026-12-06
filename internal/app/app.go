@@ -20,6 +20,16 @@ type App struct {
 	Stdout   io.Writer
 	// Hostname is recorded in metadata tags for items this computer keeps.
 	Hostname string
+	// Agent answers prompts for suggestions; nil when none is configured.
+	Agent Agent
+	// AgentSetupHint describes installed agents when none is configured.
+	AgentSetupHint func() string
+}
+
+// Agent is a coding agent that answers a single prompt.
+type Agent interface {
+	Name() string
+	Ask(ctx context.Context, prompt string) (string, error)
 }
 
 // discover returns the items with a store/ tag that match every filter,

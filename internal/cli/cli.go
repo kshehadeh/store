@@ -100,7 +100,7 @@ func newRoot() *cobra.Command {
 	}
 	root.CompletionOptions.DisableDefaultCmd = true
 	root.PersistentFlags().StringP("connection", "c", "", "connection to use instead of the default (see `store connection list`)")
-	root.AddCommand(newSetup(), newStatus(), newKeep(), newList(), newPull(), newDelete(), newTUI(), newUpdate(), newConnection())
+	root.AddCommand(newSetup(), newStatus(), newKeep(), newList(), newPull(), newDelete(), newTUI(), newUpdate(), newConnection(), newAgent())
 	return root
 }
 
@@ -134,15 +134,18 @@ func openApp(cmd *cobra.Command, console *app.Console) (*app.App, error) {
 	if err != nil {
 		return nil, err
 	}
+	agent, agentHint := configuredAgent(cfg.Agent)
 	location := def.Describe(conn.Settings)
 	if len(cfg.Connections) > 1 {
 		location = fmt.Sprintf("%s: %s", id, location)
 	}
 	return &app.App{
-		Provider: p,
-		Location: location,
-		Console:  console,
-		Stdout:   os.Stdout,
-		Hostname: hostname(),
+		Provider:       p,
+		Location:       location,
+		Console:        console,
+		Stdout:         os.Stdout,
+		Hostname:       hostname(),
+		Agent:          agent,
+		AgentSetupHint: agentHint,
 	}, nil
 }

@@ -49,6 +49,7 @@ const commands: [string, string][] = [
   ["store", "Open the two-pane browser to pull, add, replace, edit, rename, or delete items."],
   ["store delete NAME", "Delete one item after you type yes."],
   ["store connection add|list|default|remove", "Manage named vault connections."],
+  ["store agent list|set|show|clear", "Find installed coding agents and choose one for batch renames."],
   ["store status", "Check configuration, sign-in, and vault access."],
   ["store update [--check]", "Install the latest verified release in place."],
 ];
@@ -60,10 +61,12 @@ const keys: [string, string][] = [
   ["Ctrl-N", "Add a file, folder, or text."],
   ["Ctrl-U", "Replace the content of a store-managed item."],
   ["Ctrl-E", "Edit the description and store tags."],
-  ["Ctrl-R", "Rename the item."],
+  ["Tab", "Mark or unmark the item for a batch rename."],
+  ["Ctrl-A", "Mark or unmark every item the filter shows."],
+  ["Ctrl-R", "Rename the item, or ask the coding agent to rename the marked items."],
   ["Ctrl-D", "Delete the item after you type yes."],
   ["PgUp PgDn", "Scroll the details pane."],
-  ["Esc", "Clear the filter, close a modal, or quit."],
+  ["Esc", "Clear the filter, then the marks; close a modal; or quit."],
 ];
 
 function Shot({ src, alt, caption }: { src: string; alt: string; caption: string }) {
@@ -204,11 +207,16 @@ export default function Home() {
             <li>
               Run <code>store status</code> to confirm everything works.
             </li>
+            <li>
+              Optional: run <code>store agent set</code> to pick a coding agent for{" "}
+              <a href="#batch-rename">batch renames</a>.
+            </li>
           </ul>
           <Term
             lines={[
               "store setup --vault Shared --account my.1password.com",
               "store status   # read-only; exits nonzero if something is wrong",
+              "store agent set   # optional: choose an installed coding agent",
             ]}
           />
         </section>
@@ -251,8 +259,8 @@ export default function Home() {
 
           <h3>Filter as you type</h3>
           <p>
-            Start typing to narrow the list. There is no search mode to enter. Esc clears the filter, and
-            pressing Esc again quits.
+            Start typing to narrow the list. There is no search mode to enter. Esc clears the filter, then
+            any marked items, and pressing Esc again quits.
           </p>
           <p>
             Type <code>tag:project/api</code> to filter by tag, or combine tags with text:
@@ -284,6 +292,44 @@ export default function Home() {
             from 1Password are kept.
           </p>
           <Shot src="/tui/edit.png" alt="The edit modal with description and store tags fields" caption="Ctrl-E: Tab switches fields, Enter saves." />
+
+          <h3 id="batch-rename">Batch rename with a coding agent</h3>
+          <p>
+            Mark items with Tab (or Ctrl-A for everything the filter shows), then press Ctrl-R. Add optional
+            guidance such as &ldquo;kebab-case, prefix with the project&rdquo;, and store asks your coding
+            agent for consistent names. A review modal lists each <code>old → new</code> suggestion. Names
+            that clash are flagged and start unchecked. Space unchecks a suggestion, Enter renames the rest,
+            and Esc cancels.
+          </p>
+          <p>
+            store knows Claude Code, Codex, Gemini CLI, Factory Droid, GitHub Copilot, Cursor, OpenCode,
+            goose, Qwen Code, Auggie, Kimi Code, and Mistral Vibe by name. It finds the installed ones and
+            explains how to install the rest. Any other{" "}
+            <a href="https://agentclientprotocol.com">Agent Client Protocol</a> agent works by its full
+            command line.
+          </p>
+          <Term
+            lines={[
+              "store agent list         # installed agents, and how to install the rest",
+              "store agent set          # choose from the installed agents",
+              "store agent set claude   # or set one by name",
+              "store agent show         # the command store will run",
+            ]}
+          />
+          <ul>
+            <li>
+              The agent gets each marked item&apos;s name, type, tags, host, source path, file name, field
+              labels, and description, plus the other item names for context. Never a secret value.
+            </li>
+            <li>
+              It runs in an empty temporary directory with no file or terminal access from store, and store
+              rejects every tool it asks to use.
+            </li>
+            <li>
+              Each rename is skipped if the item changed since the suggestion, and one failure never stops
+              the others.
+            </li>
+          </ul>
 
           <table>
             <thead>
@@ -331,6 +377,10 @@ export default function Home() {
             <li>
               New providers implement the vault interface in <code>internal/provider/</code> and register
               in <code>internal/providers/</code>.
+            </li>
+            <li>
+              New coding agents are a few lines in <code>internal/acp/presets.go</code>, using the command
+              from the <a href="https://agentclientprotocol.com/get-started/agents">ACP agent registry</a>.
             </li>
             <li>
               Run <code>task check</code> before opening a PR; CI runs the same checks on macOS and Linux.

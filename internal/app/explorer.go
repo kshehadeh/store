@@ -28,13 +28,22 @@ const (
 	explorerSaveEdit
 	explorerCreate
 	explorerReplace
+	explorerBatchRename
+	explorerApplyRenames
 )
 
 type storedItem struct {
 	item provider.Item
+	// marks is shared by every item in the browser, keyed by item ID.
+	marks map[string]bool
 }
 
-func (i storedItem) Title() string       { return i.item.Title }
+func (i storedItem) Title() string {
+	if i.marks[i.item.ID] {
+		return "● " + i.item.Title
+	}
+	return i.item.Title
+}
 func (i storedItem) Description() string { return "" }
 func (i storedItem) FilterValue() string {
 	return strings.Join([]string{
@@ -62,6 +71,11 @@ type explorerModel struct {
 	actionItem provider.Item
 	done       bool
 
+	// items are every listed item; marks holds the IDs marked for a batch
+	// action.
+	items []provider.Item
+	marks map[string]bool
+
 	editing              bool
 	editItem             provider.Item
 	editNameInput        textinput.Model
@@ -85,9 +99,10 @@ var (
 )
 
 func newExplorerModel(location string, items []provider.Item, selectedID, query, status string) explorerModel {
+	marks := map[string]bool{}
 	listItems := make([]list.Item, len(items))
 	for i, item := range items {
-		listItems[i] = storedItem{item: item}
+		listItems[i] = storedItem{item: item, marks: marks}
 	}
 
 	delegate := list.NewDefaultDelegate()
@@ -127,6 +142,8 @@ func newExplorerModel(location string, items []provider.Item, selectedID, query,
 		details:  viewport.New(),
 		query:    query,
 		status:   status,
+		items:    items,
+		marks:    marks,
 	}
 	model.details.SoftWrap = true
 	model.resize(80, 24)
@@ -177,7 +194,17 @@ func (m explorerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			return m, tea.Quit
+		case "tab":
+			m.toggleMark()
+			return m, nil
+		case "ctrl+a":
+			m.toggleVisibleMarks()
+			return m, nil
 		case "ctrl+r":
+			if len(m.marks) > 0 {
+				m.action, m.done = explorerBatchRename, true
+				return m, tea.Quit
+			}
 			if !m.finish(explorerRename) {
 				return m, nil
 			}
@@ -193,6 +220,11 @@ func (m explorerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.list.SetFilterText("")
 				m.query = ""
 				m.syncDetails()
+				return m, nil
+			}
+			if len(m.marks) > 0 {
+				m.clearMarks()
+				m.status = "Marks cleared."
 				return m, nil
 			}
 			m.finish(explorerQuit)
@@ -248,13 +280,7 @@ func (m explorerModel) frameParts() (header, footer string, bodyHeight int) {
 		ansi.Truncate(m.filter.View(), width, ""),
 	)
 	status := singleLine(m.status)
-	hints := "↑↓ select  Enter pull  Ctrl+N add  Ctrl+U replace  Ctrl+E edit  Ctrl+R rename  Ctrl+D delete  Esc clear/quit"
-	switch {
-	case width < 64:
-		hints = "Enter pull Ctrl+N add Ctrl+E edit\nCtrl+U replace Ctrl+R rename Ctrl+D del"
-	case ansi.StringWidth(hints) > width:
-		hints = "↑↓ select  Enter pull  Ctrl+N add  Ctrl+U replace  Ctrl+E edit\nCtrl+R rename  Ctrl+D delete  Esc clear/quit"
-	}
+	hints := m.hints(width)
 	// The status row is always reserved so status changes never shift the
 	// panes; shifting frames leaves stale cells in some terminals.
 	footerLines := []string{
@@ -263,6 +289,55 @@ func (m explorerModel) frameParts() (header, footer string, bodyHeight int) {
 	}
 	footer = lipgloss.JoinVertical(lipgloss.Left, footerLines...)
 	return header, footer, max(1, m.height-lipgloss.Height(header)-lipgloss.Height(footer))
+}
+
+// explorerHint is one key hint. Lower priority hints are dropped first when
+// the footer would need more than two lines.
+type explorerHint struct {
+	text     string
+	priority int
+}
+
+func (m explorerModel) hints(width int) string {
+	rename := "Ctrl+R rename"
+	if n := len(m.marks); n > 0 {
+		rename = fmt.Sprintf("Ctrl+R rename %d marked", n)
+	}
+	esc := "Esc clear/quit"
+	if len(m.marks) > 0 && m.filter.Value() == "" {
+		esc = "Esc unmark"
+	}
+	all := []explorerHint{
+		{"↑↓ select", 2}, {"Tab mark", 6}, {"Ctrl+A mark all", 1}, {"Enter pull", 9},
+		{"Ctrl+N add", 5}, {"Ctrl+U replace", 4}, {"Ctrl+E edit", 7}, {rename, 8},
+		{"Ctrl+D delete", 4}, {esc, 3},
+	}
+	sep := "  "
+	if width < 64 {
+		sep = " "
+	}
+	for minPriority := 0; ; minPriority++ {
+		var lines []string
+		line := ""
+		for _, h := range all {
+			if h.priority < minPriority {
+				continue
+			}
+			switch {
+			case line == "":
+				line = h.text
+			case ansi.StringWidth(line+sep+h.text) <= width:
+				line += sep + h.text
+			default:
+				lines = append(lines, line)
+				line = h.text
+			}
+		}
+		lines = append(lines, line)
+		if len(lines) <= 2 || minPriority >= 9 {
+			return strings.Join(lines, "\n")
+		}
+	}
 }
 
 func (m *explorerModel) finish(action explorerAction) bool {
@@ -276,6 +351,81 @@ func (m *explorerModel) finish(action explorerAction) bool {
 	m.action = action
 	m.done = true
 	return true
+}
+
+// toggleMark marks or unmarks the selected item and moves to the next one.
+func (m *explorerModel) toggleMark() {
+	item, ok := m.selectedItem()
+	if !ok {
+		return
+	}
+	if m.marks[item.ID] {
+		delete(m.marks, item.ID)
+	} else {
+		m.marks[item.ID] = true
+	}
+	m.list.CursorDown()
+	m.syncMarks()
+	m.syncDetails()
+}
+
+// toggleVisibleMarks marks every item the filter shows, or unmarks them all
+// when they are already marked.
+func (m *explorerModel) toggleVisibleMarks() {
+	visible := m.list.VisibleItems()
+	all := len(visible) > 0
+	for _, v := range visible {
+		if item, ok := v.(storedItem); ok && !m.marks[item.item.ID] {
+			all = false
+			break
+		}
+	}
+	for _, v := range visible {
+		if item, ok := v.(storedItem); ok {
+			if all {
+				delete(m.marks, item.item.ID)
+			} else {
+				m.marks[item.item.ID] = true
+			}
+		}
+	}
+	m.syncMarks()
+}
+
+func (m *explorerModel) clearMarks() {
+	clear(m.marks)
+	m.syncMarks()
+}
+
+// restoreMarks keeps marks for items that still exist after a refresh.
+func (m *explorerModel) restoreMarks(marks map[string]bool) {
+	for _, item := range m.items {
+		if marks[item.ID] {
+			m.marks[item.ID] = true
+		}
+	}
+	m.syncMarks()
+}
+
+// syncMarks updates the list title, which also redraws marked rows.
+func (m *explorerModel) syncMarks() {
+	title := fmt.Sprintf("Stored items (%d)", len(m.items))
+	if n := len(m.marks); n > 0 {
+		title += fmt.Sprintf(" • %d marked", n)
+	}
+	m.list.Title = title
+}
+
+// markedItems returns the marked items and every other item, in list order.
+func (m explorerModel) markedItems() (marked, others []provider.Item) {
+	for _, item := range m.items {
+		if m.marks[item.ID] {
+			marked = append(marked, item)
+		} else {
+			others = append(others, item)
+		}
+	}
+	return marked, others
 }
 
 func (m explorerModel) selectedItem() (provider.Item, bool) {

@@ -26,8 +26,14 @@ type explorerSession struct {
 	busy     bool
 	prompt   *explorerPrompt
 	result   *explorerResultModal
+	review   *renameReview
 	copyText func(string) error
+	// cancelAction stops a running action that can be canceled with Esc.
+	cancelAction context.CancelFunc
 }
+
+// explorerStatus updates the status line while an action runs.
+type explorerStatus string
 
 type explorerResultModal struct {
 	viewport.Model
@@ -57,6 +63,7 @@ type explorerResult struct {
 	status     string
 	output     string
 	text       *string
+	renames    renameSuggestions
 	err        error
 }
 
@@ -72,6 +79,11 @@ func (s *explorerSession) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if msg.err != nil {
 				s.result.status = "Copy failed. Try again."
 			}
+		}
+		return s, nil
+	case explorerStatus:
+		if s.busy {
+			s.browser.status = string(msg)
 		}
 		return s, nil
 	case explorerPrompt:
@@ -133,7 +145,30 @@ func (s *explorerSession) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		s.result.Model, cmd = s.result.Model.Update(msg)
 		return s, cmd
 	}
+	if s.review != nil {
+		key, ok := msg.(tea.KeyPressMsg)
+		if !ok {
+			return s, nil
+		}
+		switch s.review.update(key) {
+		case reviewCancel:
+			s.review = nil
+			s.browser.status = "Batch rename canceled."
+			return s, s.browser.Init()
+		case reviewApply:
+			proposals := s.review.selected()
+			s.review = nil
+			s.busy = true
+			s.browser.status = fmt.Sprintf("Renaming %d items…", len(proposals))
+			return s, s.applyRenamesCommand(proposals)
+		}
+		return s, nil
+	}
 	if s.busy {
+		if key, ok := msg.(tea.KeyPressMsg); ok && key.String() == "esc" && s.cancelAction != nil {
+			s.cancelAction()
+			s.browser.status = "Canceling…"
+		}
 		return s, nil
 	}
 	status := s.browser.status
@@ -184,6 +219,8 @@ func (s *explorerSession) View() tea.View {
 			rows = append(rows[:s.browser.height-6], rows[len(rows)-2:]...)
 		}
 		modal = s.browser.modalFrame(rows)
+	} else if s.review != nil {
+		modal = s.browser.modalFrame(s.review.rows(editModalInnerWidth(s.browser.width), s.browser.height-4))
 	} else if s.result != nil {
 		header := "Command result"
 		if s.result.status != "" {
@@ -219,6 +256,13 @@ func (s *explorerSession) actionCommand() tea.Cmd {
 	} else if action == explorerReplace {
 		keepOptions = s.browser.replaceKeepOptions()
 	}
+	marked, others := s.browser.markedItems()
+	actionCtx := s.ctx
+	if action == explorerBatchRename {
+		var cancel context.CancelFunc
+		actionCtx, cancel = context.WithCancel(s.ctx)
+		s.cancelAction = cancel
+	}
 	return func() tea.Msg {
 		var output, info bytes.Buffer
 		a := *s.app
@@ -247,6 +291,18 @@ func (s *explorerSession) actionCommand() tea.Cmd {
 				r.err = a.Rename(s.ctx, item.ID, title)
 				refresh, r.clearQuery = r.err == nil, r.err == nil
 				r.status = fmt.Sprintf("Renamed %q.", strings.TrimSpace(title))
+			}
+		case explorerBatchRename:
+			if a.Agent == nil {
+				r.err = a.noAgentError()
+				break
+			}
+			var guidance string
+			guidance, r.err = a.Console.Ask(fmt.Sprintf("Naming guidance for %d items (optional; Enter to skip)", len(marked)), "")
+			if r.err == nil {
+				r.renames, r.err = a.suggestRenames(actionCtx, marked, others, guidance, func(status string) {
+					s.send(explorerStatus(status))
+				})
 			}
 		case explorerDelete:
 			var title string
@@ -300,14 +356,47 @@ func (s *explorerSession) actionCommand() tea.Cmd {
 	}
 }
 
+// applyRenamesCommand renames the reviewed items, then refreshes the list.
+func (s *explorerSession) applyRenamesCommand(proposals []renameProposal) tea.Cmd {
+	return func() tea.Msg {
+		a := *s.app
+		r := explorerResult{action: explorerApplyRenames}
+		renamed, failures := a.applyRenames(s.ctx, proposals)
+		r.status = fmt.Sprintf("Renamed %d of %d items.", renamed, len(proposals))
+		if len(failures) > 0 {
+			r.output = r.status + " These failed:\n\n" + strings.Join(failures, "\n")
+		}
+		var err error
+		r.items, err = a.discover(s.ctx, nil)
+		r.refreshed = err == nil
+		if err != nil {
+			r.output = strings.TrimSpace(r.output + "\nCould not refresh items: " + err.Error())
+		}
+		return r
+	}
+}
+
 func (s *explorerSession) complete(r explorerResult) {
 	defer func() { s.browser.resize(s.browser.width, s.browser.height) }()
 	description, userTags := s.browser.editedDescription, s.browser.editedTags
 	s.busy = false
+	if s.cancelAction != nil {
+		s.cancelAction()
+		s.cancelAction = nil
+	}
 	s.browser.action = explorerNoAction
 	s.browser.status = r.status
-	if errors.Is(r.err, errCancelled) {
+	if errors.Is(r.err, errCancelled) || r.action == explorerBatchRename && errors.Is(r.err, context.Canceled) {
 		s.browser.status = "Command canceled."
+		return
+	}
+	if r.action == explorerBatchRename && r.err == nil {
+		if len(r.renames.proposals) == 0 {
+			s.browser.status = fmt.Sprintf("The agent suggested no new names (%d kept, %d invalid).", r.renames.unchanged, r.renames.invalid)
+			return
+		}
+		s.browser.status = ""
+		s.review = newRenameReview(r.renames)
 		return
 	}
 	if r.err != nil && r.action == explorerReplace {
@@ -329,8 +418,12 @@ func (s *explorerSession) complete(r explorerResult) {
 		if r.clearQuery {
 			query = ""
 		}
-		w, h := s.browser.width, s.browser.height
+		w, h, marks := s.browser.width, s.browser.height, s.browser.marks
 		s.browser = newExplorerModel(s.browser.location, r.items, selectedID, query, r.status)
+		// A batch rename finishes the marked work; other actions keep marks.
+		if r.action != explorerApplyRenames {
+			s.browser.restoreMarks(marks)
+		}
 		s.browser.resize(w, h)
 	} else if r.err == nil && (r.action == explorerSaveEdit || r.action == explorerCreate || r.action == explorerReplace) {
 		s.browser.editing = false

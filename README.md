@@ -89,8 +89,12 @@ Next, [set up each computer](#set-up-each-computer).
    vault, and manage them with `store connection` (see below).
 3. Run `store status` to check configuration, sign-in, and vault access.
    It never writes to the vault and exits nonzero if something is wrong.
+4. Optional: run `store agent set` to choose a coding agent for
+   [batch renames](#batch-rename-with-a-coding-agent) in the browser.
+   `store agent list` shows which supported agents are installed.
 
-Setup saves only identifiers (provider, account, vault) to
+Setup saves only identifiers (provider, account, vault, and the agent's name
+or command) to
 `~/.config/store/config.json` (or `$XDG_CONFIG_HOME/store/config.json`;
 override with `STORE_CONFIG`). No passwords or tokens are stored.
 
@@ -124,10 +128,78 @@ filter or cancels; Ctrl-C cancels at any time.
 stored items. Type at the top to
 filter; the right pane shows item metadata without reading secret values. Use
 Enter to pull the selection, Ctrl-N to add an item, Ctrl-E to edit the
-selection's description and store tags, Ctrl-U to replace its content, Ctrl-R to rename it, or Ctrl-D to delete it after confirmation. The Edit modal changes store tags only; automatic metadata
-and other 1Password tags are preserved. Esc clears the filter or quits, and
-Ctrl-C quits. PgUp/PgDn scroll the details pane. On narrow terminals, the panes
+selection's description and store tags, Ctrl-U to replace its content, Ctrl-R
+to rename it, or Ctrl-D to delete it after confirmation. Tab marks items and
+Ctrl-R then renames every marked item at once with help from a coding agent
+(see below). The Edit modal changes store tags only; automatic metadata
+and other 1Password tags are preserved. Esc clears the filter, then any marks,
+then quits, and Ctrl-C quits. PgUp/PgDn scroll the details pane. On narrow terminals, the panes
 stack vertically.
+
+### Batch rename with a coding agent
+
+To make names consistent, mark several items and let a coding agent suggest
+new names. Tab marks or unmarks the selection and moves down; Ctrl-A marks
+every item the filter shows (press it again to unmark them). Marked items show
+`●`, and marks stay through filter changes. Esc clears the filter first, then
+the marks.
+
+Ctrl-R with marked items asks for optional naming guidance (for example
+"kebab-case, prefix with the project") and sends the agent each marked
+item's name, type, category, user tags, host, source path, file name, field
+labels, and description, plus the names of the other items as context. Secret
+values are never read or sent. Esc cancels while the agent works.
+
+Each marked item is read once to get its description, then the agent is
+asked; the status line shows progress. Esc in the guidance prompt or while
+waiting cancels without changing anything.
+
+A review modal then lists each suggestion as `old → new`. Suggestions that
+duplicate each other or an existing name are flagged with `!` and start
+unchecked. Use ↑↓ to move, Space to check or uncheck, `a` to toggle all,
+Enter to rename the checked items, or Esc to cancel. Each rename is skipped if
+the item was renamed elsewhere in the meantime, and failures are listed
+without stopping the others.
+
+The agent is any program that speaks the
+[Agent Client Protocol](https://agentclientprotocol.com) over stdio. store
+knows how to find and start these by name: `claude` (Claude Code), `codex`,
+`gemini`, `droid` (Factory), `copilot`, `cursor`, `opencode`, `goose`, `qwen`,
+`auggie`, `kimi`, and `vibe` (Mistral).
+
+```sh
+store agent list         # which are installed, and how to install the rest
+store agent set          # choose from the installed agents
+store agent set claude   # or set one by name
+store agent show         # the configured agent and the command store will run
+store agent clear
+```
+
+A name is looked up each time the agent is used, so upgrades are picked up.
+For npm-installed agents, store also finds Node.js in common Homebrew, nvm,
+fnm, mise, asdf, and Volta locations when `node` is not on PATH. Any other
+ACP agent can be set by its full command line, e.g.
+`store agent set my-agent --acp`.
+
+store gives the agent no file or terminal access, runs it in an empty
+temporary directory, and rejects every tool permission request it makes, so
+it answers from the prompt alone. The agent is still a program running as
+you with your permissions, so configure only agents you trust. Descriptions
+are sent as written; keep anything sensitive out of them.
+
+If the agent fails, the error modal shows the end of the agent's own error
+output. Common fixes:
+
+- **Not installed or not found:** run `store agent list`; it shows the exact
+  command store will run, or how to install the agent.
+- **Not signed in:** run the agent's own CLI once (for example `claude`,
+  `gemini`, or `droid`) and sign in, then try again.
+- **`env: node: No such file or directory`:** the agent is a Node.js script
+  and Node.js was not found. Set the agent by name (`store agent set claude`)
+  so store can find Node.js itself, or make your version manager's default
+  `node` available on PATH.
+- **The agent answered in the wrong format:** the error includes the start of
+  its reply. Try again, or add guidance such as "answer only with the JSON".
 
 For tag-only filtering, type `tag:project/api` in the browser's filter box.
 Short and full tags work, and matching uses whole segments, just like
@@ -181,7 +253,8 @@ enables simple line-based prompts for testing when stdin is not a terminal.
 | `store keep --text --name NAME [--description TEXT] [--tag T]...` | Store text as a Secure Note, from stdin (`pbpaste \| store keep --text --name token`) or from a hidden prompt. |
 | `store list [--tag T]... [--json]` | List discoverable items with TYPE, HOST, and SOURCE columns read from their `store/meta/` tags; TAGS shows only your labels (all `meta/` tags are left out; use `--json` to see them). Never reads secret values. |
 | `store pull` | Choose from all discoverable items, most recently updated first. |
-| `store`, `store tui` | Browse stored items, pull, add, replace content, edit description and tags, rename, or delete. |
+| `store`, `store tui` | Browse stored items, pull, add, replace content, edit description and tags, rename (one item, or many with agent suggestions), or delete. |
+| `store agent list`, `store agent set [NAME \| COMMAND [ARGS...]]`, `store agent show`, `store agent clear` | Find installed coding agents and choose the one used for batch rename suggestions. |
 | `store pull NAME` | Pull by exact name. |
 | `store pull --tag T [--tag T]...` | Pull by tags; choose from a list when several match. |
 | `store delete NAME` or `store delete --id ID` | Delete one discoverable item. Type `yes` to confirm. |
@@ -292,7 +365,8 @@ internal/cli/               Cobra root and one file per command
 internal/app/               Command behavior and terminal UI
 internal/provider/          Vault interface and 1Password adapter
 internal/providers/         Supported-provider registry
-internal/config/            Local provider and vault configuration
+internal/config/            Local provider, vault, and agent configuration
+internal/acp/               Agent Client Protocol client and known agents
 internal/tags/              Discovery, labels, and metadata conventions
 internal/archive/           ZIP packing and safe extraction
 internal/restore/           Destination checks and staged publication
@@ -514,6 +588,15 @@ For a bug report, include the command, expected and observed behavior,
 `store --version`, and your OS in an [issue](https://github.com/kshehadeh/store/issues).
 Remove secret values and identifying vault or account details from logs
 before sharing them.
+
+## Adding a coding agent
+
+Agents that speak the Agent Client Protocol work without code changes through
+`store agent set COMMAND [ARGS...]`. To let store find one by name, add a
+`Preset` to `internal/acp/presets.go` with the command and ACP arguments from
+the [ACP agent registry](https://agentclientprotocol.com/get-started/agents)
+and its install instructions, then extend `presets_test.go`. The ACP client's
+tests run their own test binary as a fake agent; they never start a real one.
 
 ## Adding a provider
 
