@@ -378,3 +378,66 @@ func TestSessionBatchRenameWithoutAgent(t *testing.T) {
 		t.Fatalf("missing setup guidance:\n%s", s.View().Content)
 	}
 }
+
+func TestSessionBatchRenameRemembersGuidance(t *testing.T) {
+	p := newBatchProvider(batchDetails()...)
+	agent := &fakeAgent{reply: `{"renames":[{"key":"1","name":"new"}]}`}
+	s, messages := newBatchSession(t, p, agent)
+	saved, saves := "kebab-case", 0
+	s.app.RenameGuidance = func() string { return saved }
+	s.app.SaveRenameGuidance = func(g string) error { saved, saves = g, saves+1; return nil }
+
+	run := func(answer func()) {
+		t.Helper()
+		_, cmd := s.Update(tea.KeyPressMsg{Code: 'r', Mod: tea.ModCtrl})
+		go func() { messages <- cmd() }()
+		for {
+			select {
+			case msg := <-messages:
+				switch msg.(type) {
+				case explorerPrompt:
+					s.Update(msg)
+					answer()
+				case explorerStatus:
+					s.Update(msg)
+				case explorerResult:
+					s.Update(msg)
+					s.Update(keyPress(tea.KeyEscape)) // close the review
+					return
+				}
+			case <-s.ctx.Done():
+				t.Fatal("batch action did not complete")
+			}
+		}
+	}
+	s.Update(keyPress(tea.KeyTab))
+
+	// The saved guidance is pre-filled; Enter reuses it without saving again.
+	run(func() {
+		if !strings.Contains(s.View().Content, "kebab-case") {
+			t.Fatalf("guidance was not pre-filled:\n%s", s.View().Content)
+		}
+		s.Update(keyPress(tea.KeyEnter))
+	})
+	if !strings.Contains(agent.prompt, "User guidance: kebab-case") || saves != 0 {
+		t.Fatalf("saves %d, prompt:\n%s", saves, agent.prompt)
+	}
+
+	// Changed guidance is used and remembered.
+	run(func() {
+		s.Update(tea.PasteMsg{Content: ", project prefix"})
+		s.Update(keyPress(tea.KeyEnter))
+	})
+	if saved != "kebab-case, project prefix" || saves != 1 || !strings.Contains(agent.prompt, "User guidance: kebab-case, project prefix") {
+		t.Fatalf("saved %q (%d saves), prompt:\n%s", saved, saves, agent.prompt)
+	}
+
+	// Clearing it is remembered too.
+	run(func() {
+		s.Update(tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl})
+		s.Update(keyPress(tea.KeyEnter))
+	})
+	if saved != "" || strings.Contains(agent.prompt, "User guidance") {
+		t.Fatalf("saved %q, prompt:\n%s", saved, agent.prompt)
+	}
+}

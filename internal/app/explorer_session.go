@@ -297,8 +297,16 @@ func (s *explorerSession) actionCommand() tea.Cmd {
 				r.err = a.noAgentError()
 				break
 			}
+			saved := ""
+			if a.RenameGuidance != nil {
+				saved = a.RenameGuidance()
+			}
 			var guidance string
-			guidance, r.err = a.Console.Ask(fmt.Sprintf("Naming guidance for %d items (optional; Enter to skip)", len(marked)), "")
+			guidance, r.err = a.Console.Edit(fmt.Sprintf("Naming guidance for %d items (optional; remembered for next time)", len(marked)), saved)
+			if r.err == nil && guidance != saved && a.SaveRenameGuidance != nil {
+				// Remembering guidance is a convenience; never block the rename.
+				_ = a.SaveRenameGuidance(guidance)
+			}
 			if r.err == nil {
 				r.renames, r.err = a.suggestRenames(actionCtx, marked, others, guidance, func(status string) {
 					s.send(explorerStatus(status))

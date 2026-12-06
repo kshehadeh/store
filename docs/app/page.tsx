@@ -296,8 +296,8 @@ export default function Home() {
           <h3 id="batch-rename">Batch rename with a coding agent</h3>
           <p>
             Mark items with Tab (or Ctrl-A for everything the filter shows), then press Ctrl-R. Add optional
-            guidance such as &ldquo;kebab-case, prefix with the project&rdquo;, and store asks your coding
-            agent for consistent names. A review modal lists each <code>old → new</code> suggestion. Names
+            guidance such as &ldquo;kebab-case, prefix with the project&rdquo; (store remembers it for next
+            time), and store asks your coding agent for consistent names. A review modal lists each <code>old → new</code> suggestion. Names
             that clash are flagged and start unchecked. Space unchecks a suggestion, Enter renames the rest,
             and Esc cancels.
           </p>

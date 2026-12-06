@@ -146,3 +146,15 @@ func TestAgentRoundTrip(t *testing.T) {
 		t.Fatalf("agent = %+v", got.Agent)
 	}
 }
+
+func TestRenameGuidanceRoundTrip(t *testing.T) {
+	path := writeFile(t, `{"version":2,"default":"a","connections":{"a":{"provider":"1password","settings":{}}}}`)
+	cfg, _ := Load(path)
+	cfg.RenameGuidance = "kebab-case"
+	if err := Save(path, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Load(path); err != nil || got.RenameGuidance != "kebab-case" {
+		t.Fatalf("guidance = %q, %v", got.RenameGuidance, err)
+	}
+}

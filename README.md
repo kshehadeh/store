@@ -148,7 +148,9 @@ Ctrl-R with marked items asks for optional naming guidance (for example
 "kebab-case, prefix with the project") and sends the agent each marked
 item's name, type, category, user tags, host, source path, file name, field
 labels, and description, plus the names of the other items as context. Secret
-values are never read or sent. Esc cancels while the agent works.
+values are never read or sent. Esc cancels while the agent works. The last
+guidance you entered is saved in `config.json` and filled in next time: press
+Enter to reuse it, edit it, or clear it with Ctrl-U.
 
 Each marked item is read once to get its description, then the agent is
 asked; the status line shows progress. Esc in the guidance prompt or while

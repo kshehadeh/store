@@ -78,6 +78,26 @@ func (c *Console) Ask(prompt, def string) (string, error) {
 	return ans, nil
 }
 
+// Edit prompts for a line of input that starts as value, so a remembered
+// answer can be kept with Enter or changed.
+func (c *Console) Edit(prompt, value string) (string, error) {
+	if !c.tty {
+		return c.Ask(prompt, value)
+	}
+	m := newInputModel(prompt, "", false)
+	m.input.SetValue(value)
+	m.input.CursorEnd()
+	result, err := c.runTUI(m)
+	if err != nil {
+		return "", err
+	}
+	answer := result.(inputModel)
+	if answer.cancelled {
+		return "", errCancelled
+	}
+	return answer.value(), nil
+}
+
 // ReadSecret reads one line without echoing it on a terminal.
 func (c *Console) ReadSecret(prompt string) (string, error) {
 	if c.tty {

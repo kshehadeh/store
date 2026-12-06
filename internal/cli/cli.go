@@ -147,5 +147,20 @@ func openApp(cmd *cobra.Command, console *app.Console) (*app.App, error) {
 		Hostname:       hostname(),
 		Agent:          agent,
 		AgentSetupHint: agentHint,
+		RenameGuidance: func() string {
+			if cfg, err := config.Load(path); err == nil {
+				return cfg.RenameGuidance
+			}
+			return ""
+		},
+		SaveRenameGuidance: func(guidance string) error {
+			// Reload so changes made by other store commands are kept.
+			cfg, err := config.Load(path)
+			if err != nil {
+				return err
+			}
+			cfg.RenameGuidance = guidance
+			return config.Save(path, cfg)
+		},
 	}, nil
 }

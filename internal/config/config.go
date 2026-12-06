@@ -29,6 +29,8 @@ type Config struct {
 	// Agent is the ACP coding agent used for suggestions such as batch
 	// renames. It is optional.
 	Agent *Agent `json:"agent,omitempty"`
+	// RenameGuidance is the last naming guidance given for a batch rename.
+	RenameGuidance string `json:"renameGuidance,omitempty"`
 }
 
 // Agent is a coding agent that speaks the Agent Client Protocol over stdio:

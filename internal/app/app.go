@@ -24,6 +24,10 @@ type App struct {
 	Agent Agent
 	// AgentSetupHint describes installed agents when none is configured.
 	AgentSetupHint func() string
+	// RenameGuidance and SaveRenameGuidance remember batch rename guidance
+	// between runs. Either may be nil.
+	RenameGuidance     func() string
+	SaveRenameGuidance func(string) error
 }
 
 // Agent is a coding agent that answers a single prompt.
