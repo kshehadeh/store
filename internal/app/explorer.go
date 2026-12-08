@@ -30,6 +30,7 @@ const (
 	explorerReplace
 	explorerBatchRename
 	explorerApplyRenames
+	explorerOpen
 )
 
 type storedItem struct {
@@ -189,6 +190,11 @@ func (m explorerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			return m, tea.Quit
+		case "ctrl+o":
+			if !m.finish(explorerOpen) {
+				return m, nil
+			}
+			return m, tea.Quit
 		case "ctrl+d":
 			if !m.finish(explorerDelete) {
 				return m, nil
@@ -308,7 +314,7 @@ func (m explorerModel) hints(width int) string {
 		esc = "Esc unmark"
 	}
 	all := []explorerHint{
-		{"↑↓ select", 2}, {"Tab mark", 6}, {"Ctrl+A mark all", 1}, {"Enter pull", 9},
+		{"↑↓ select", 2}, {"Tab mark", 6}, {"Ctrl+A mark all", 1}, {"Enter pull", 9}, {"Ctrl+O open", 9},
 		{"Ctrl+N add", 5}, {"Ctrl+U replace", 4}, {"Ctrl+E edit", 7}, {rename, 8},
 		{"Ctrl+D delete", 4}, {esc, 3},
 	}

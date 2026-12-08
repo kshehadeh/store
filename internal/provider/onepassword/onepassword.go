@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/url"
 	"os"
 	"os/exec"
 	"regexp"
@@ -249,6 +250,19 @@ func (a *Adapter) Status(ctx context.Context) []provider.Check {
 		}
 	}
 	return checks
+}
+
+func (a *Adapter) ItemLink(ctx context.Context, id string) (string, error) {
+	// Unlike `op item share`, this returns a private link to the original item.
+	out, err := a.op(ctx, nil, "item", "get", id, "--vault", a.vault, "--share-link", "--format", "human-readable")
+	if err != nil {
+		return "", fmt.Errorf("get 1Password item link: %w", err)
+	}
+	link, err := url.Parse(strings.TrimSpace(string(out)))
+	if err != nil || link.Scheme != "https" || link.Host == "" || link.User != nil || link.Path != "/open/i" {
+		return "", errors.New("1Password CLI did not return a private item link")
+	}
+	return link.String(), nil
 }
 
 func (a *Adapter) ListItems(ctx context.Context) ([]provider.Item, error) {

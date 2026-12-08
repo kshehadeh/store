@@ -127,14 +127,20 @@ filter or cancels; Ctrl-C cancels at any time.
 `store tui` (or `store` with no command) opens a two-pane browser for all
 stored items. Type at the top to
 filter; the right pane shows item metadata without reading secret values. Use
-Enter to pull the selection, Ctrl-N to add an item, Ctrl-E to edit the
-selection's description and store tags, Ctrl-U to replace its content, Ctrl-R
+Enter to pull the selection, Ctrl-O to open it in its provider, Ctrl-N to add
+an item, Ctrl-E to edit the selection's description and store tags, Ctrl-U to
+replace its content, Ctrl-R
 to rename it, or Ctrl-D to delete it after confirmation. Tab marks items and
 Ctrl-R then renames every marked item at once with help from a coding agent
 (see below). The Edit modal changes store tags only; automatic metadata
 and other 1Password tags are preserved. Esc clears the filter, then any marks,
 then quits, and Ctrl-C quits. PgUp/PgDn scroll the details pane. On narrow terminals, the panes
 stack vertically.
+
+For 1Password, Ctrl-O opens a private link to the selected item without
+leaving the TUI. Your system may hand the link off to the 1Password app or
+open it in your browser. You still need access to the item. On Linux, this
+uses `xdg-open` and requires a desktop session.
 
 ### Batch rename with a coding agent
 
@@ -255,7 +261,7 @@ enables simple line-based prompts for testing when stdin is not a terminal.
 | `store keep --text --name NAME [--description TEXT] [--tag T]...` | Store text as a Secure Note, from stdin (`pbpaste \| store keep --text --name token`) or from a hidden prompt. |
 | `store list [--tag T]... [--json]` | List discoverable items with TYPE, HOST, and SOURCE columns read from their `store/meta/` tags; TAGS shows only your labels (all `meta/` tags are left out; use `--json` to see them). Never reads secret values. |
 | `store pull` | Choose from all discoverable items, most recently updated first. |
-| `store`, `store tui` | Browse stored items, pull, add, replace content, edit description and tags, rename (one item, or many with agent suggestions), or delete. |
+| `store`, `store tui` | Browse stored items, open them in their provider, pull, add, replace content, edit description and tags, rename (one item, or many with agent suggestions), or delete. |
 | `store agent list`, `store agent set [NAME \| COMMAND [ARGS...]]`, `store agent show`, `store agent clear` | Find installed coding agents and choose the one used for batch rename suggestions. |
 | `store pull NAME` | Pull by exact name. |
 | `store pull --tag T [--tag T]...` | Pull by tags; choose from a list when several match. |

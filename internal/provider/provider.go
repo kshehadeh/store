@@ -106,6 +106,13 @@ type Provider interface {
 	ReadField(ctx context.Context, id, fieldID string) (string, error)
 }
 
+// ItemLinker is an optional capability for opening an item in its provider.
+type ItemLinker interface {
+	// ItemLink returns a URL for the item in the configured vault, without
+	// reading its content or granting access to anyone.
+	ItemLink(ctx context.Context, id string) (string, error)
+}
+
 // UI is the interaction a provider may need during setup.
 type UI interface {
 	Choose(prompt string, options []string) (int, error)

@@ -284,6 +284,9 @@ func (s *explorerSession) actionCommand() tea.Cmd {
 		case explorerPull:
 			r.err = a.Pull(s.ctx, PullOptions{ID: item.ID})
 			r.status = fmt.Sprintf("Pulled %q.", item.Title)
+		case explorerOpen:
+			r.err = a.openProviderItem(s.ctx, item.ID)
+			r.status = fmt.Sprintf("Opened %q in its provider.", item.Title)
 		case explorerRename:
 			var title string
 			title, r.err = a.Console.Ask("Rename item", item.Title)

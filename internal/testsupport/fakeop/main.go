@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -91,7 +92,7 @@ type getOut struct {
 	Files  []fileOut `json:"files,omitempty"`
 }
 
-var boolFlags = map[string]bool{"--reveal": true, "--force": true, "--version": true}
+var boolFlags = map[string]bool{"--reveal": true, "--force": true, "--version": true, "--share-link": true}
 
 var allowed = map[string][]string{
 	"whoami":          {},
@@ -99,7 +100,7 @@ var allowed = map[string][]string{
 	"vault list":      {},
 	"vault get":       {},
 	"item list":       {"--vault", "--tags"},
-	"item get":        {"--vault", "--reveal"},
+	"item get":        {"--vault", "--reveal", "--share-link"},
 	"item delete":     {"--vault"},
 	"item create":     {"--category", "--title", "--tags", "--vault"},
 	"item edit":       {"--vault", "--tags", "--title"},
@@ -152,7 +153,8 @@ func run(args []string) error {
 		}
 		return fmt.Errorf("unknown flag: %s for %s", f, cmd)
 	}
-	if v, ok := flags["--format"]; ok && v != "json" {
+	_, linkOnly := flags["--share-link"]
+	if v, ok := flags["--format"]; ok && v != "json" && !(linkOnly && v == "human-readable") {
 		return fmt.Errorf("unsupported format %q", v)
 	}
 
@@ -202,6 +204,17 @@ func run(args []string) error {
 		it, err := st.find(arg(pos, 2), flags["--vault"])
 		if err != nil {
 			return err
+		}
+		if linkOnly {
+			for _, a := range st.Accounts {
+				ref := flags["--account"]
+				if ref == "" || ref == a.AccountUUID || ref == a.URL || ref == a.Email || ref == a.UserUUID {
+					query := url.Values{"a": {a.AccountUUID}, "h": {a.URL}, "i": {it.ID}, "v": {it.Vault}}
+					fmt.Println("https://start.1password.com/open/i?" + query.Encode())
+					return nil
+				}
+			}
+			return errors.New("no account for private link")
 		}
 		g := getOut{listOut: st.listOut(*it)}
 		for _, f := range it.Fields {

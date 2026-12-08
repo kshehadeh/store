@@ -98,6 +98,29 @@ func TestUpdateDocumentSetsDescriptionWhenProvided(t *testing.T) {
 	}
 }
 
+func TestItemLink(t *testing.T) {
+	const link = "https://start.1password.com/open/i?a=ACCT&h=my.1password.com&i=abc&v=V1"
+	r := &recorder{out: map[string]string{"item get": link + "\n"}}
+	a, err := New(r, map[string]string{"vault_id": "V1", "account": "ACCT"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := a.ItemLink(context.Background(), "abc")
+	if err != nil || got != link {
+		t.Fatalf("ItemLink = %q, %v", got, err)
+	}
+	want := []string{"item", "get", "abc", "--vault", "V1", "--share-link", "--format", "human-readable", "--account", "ACCT"}
+	if len(r.calls) != 1 || !slices.Equal(r.calls[0].args, want) {
+		t.Fatalf("op calls = %v; want %q", r.calls, want)
+	}
+	for _, output := range []string{"", `{"fields":[]}`, "file:///tmp/open/i", "https://share.1password.com/s/example"} {
+		r.out["item get"] = output
+		if got, err := a.ItemLink(context.Background(), "abc"); err == nil || got != "" {
+			t.Errorf("ItemLink with output %q = %q, %v; want an error", output, got, err)
+		}
+	}
+}
+
 func TestListMapsCategories(t *testing.T) {
 	r := &recorder{out: map[string]string{"item list": `[
 		{"id":"1","title":"a","category":"DOCUMENT","tags":["store/x"],"updated_at":"2026-01-02T03:04:05.123Z"},

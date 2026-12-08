@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -111,6 +112,67 @@ func runSessionAction(t *testing.T, s *explorerSession, messages chan tea.Msg, k
 }
 
 func keyPress(code rune) tea.KeyPressMsg { return tea.KeyPressMsg{Code: code} }
+
+type sessionLinkProvider struct {
+	provider.Provider
+	openedID string
+	link     string
+}
+
+func (p *sessionLinkProvider) ItemLink(_ context.Context, id string) (string, error) {
+	p.openedID = id
+	return p.link, nil
+}
+
+func TestSessionOpensSelectedItemInProvider(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("requires a supported desktop opener")
+	}
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	log := filepath.Join(dir, "opened")
+	t.Setenv("OPEN_LOG", log)
+	for _, name := range []string{"open", "xdg-open"} {
+		err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$OPEN_LOG\"\n"), 0o700)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	other := provider.Item{ID: "other", Title: "Duplicate"}
+	selected := provider.Item{ID: "selected", Title: other.Title}
+	p := &sessionProvider{detail: provider.Detail{Item: selected}}
+	s, messages := newTestSession(t, p)
+	s.browser = newExplorerModel("test vault", []provider.Item{other, selected}, selected.ID, "Duplicate", "")
+	s.browser.restoreMarks(map[string]bool{other.ID: true})
+	s.browser.resize(112, 24)
+	linker := &sessionLinkProvider{Provider: p, link: "https://start.1password.com/open/i?i=selected&v=test"}
+	s.app.Provider = linker
+
+	key := tea.KeyPressMsg{Code: 'o', Mod: tea.ModCtrl}
+	runSessionAction(t, s, messages, key, nil, false)
+	if data, err := os.ReadFile(log); err != nil || string(data) != linker.link+"\n" {
+		t.Fatalf("opener received %q, %v", data, err)
+	}
+	if item, ok := s.browser.selectedItem(); !ok || item.ID != selected.ID || linker.openedID != selected.ID {
+		t.Fatalf("selected item = %q, opened item = %q", item.ID, linker.openedID)
+	}
+	if s.busy || s.result != nil || !s.View().AltScreen || s.browser.query != "Duplicate" || !s.browser.marks[other.ID] ||
+		!strings.Contains(s.browser.status, "Opened") {
+		t.Fatal("opening the item did not preserve the browser state")
+	}
+
+	t.Setenv("PATH", t.TempDir())
+	runSessionAction(t, s, messages, key, nil, false)
+	if s.result == nil || !strings.Contains(s.result.GetContent(), "could not open the item link") {
+		t.Fatal("missing opener error")
+	}
+	s.Update(keyPress(tea.KeyEscape))
+	s.app.Provider = p
+	runSessionAction(t, s, messages, key, nil, false)
+	if s.result == nil || !strings.Contains(s.result.GetContent(), "does not support opening items") {
+		t.Fatal("missing unsupported provider error")
+	}
+}
 
 func TestSessionPullResultsStayInBrowser(t *testing.T) {
 	var folder bytes.Buffer
