@@ -67,8 +67,8 @@ type explorerDelegate struct{ list.DefaultDelegate }
 
 func (d explorerDelegate) Render(w io.Writer, m list.Model, index int, item list.Item) {
 	if label, ok := item.(explorerGroupLabel); ok {
-		title := ansi.Truncate(singleLine(string(label)), max(0, m.Width()-1), "…")
-		fmt.Fprint(w, " "+explorerHeaderStyle.Render(title))
+		title := ansi.Truncate("▸ "+singleLine(string(label)), m.Width(), "…")
+		fmt.Fprint(w, explorerGroupStyle.Render(title))
 		return
 	}
 	d.DefaultDelegate.Render(w, m, index, item)
@@ -112,6 +112,7 @@ type explorerModel struct {
 
 var (
 	explorerHeaderStyle = lipgloss.NewStyle().Bold(true)
+	explorerGroupStyle  = explorerHeaderStyle.Foreground(lipgloss.Color("81"))
 	explorerHintStyle   = lipgloss.NewStyle().Faint(true)
 	explorerDetailLabel = lipgloss.NewStyle().Bold(true)
 	explorerPaneStyle   = lipgloss.NewStyle().
@@ -124,7 +125,7 @@ func newExplorerModel(location string, items []provider.Item, selectedID, query,
 	delegate.ShowDescription = false
 	delegate.SetSpacing(0)
 	itemList := list.New(nil, explorerDelegate{delegate}, 30, 12)
-	itemList.Styles.TitleBar = itemList.Styles.TitleBar.PaddingBottom(0)
+	itemList.SetShowTitle(false)
 	itemList.SetShowStatusBar(false)
 	itemList.SetShowHelp(false)
 	itemList.SetShowPagination(false)
@@ -152,7 +153,6 @@ func newExplorerModel(location string, items []provider.Item, selectedID, query,
 		marks:    map[string]bool{},
 	}
 	model.details.SoftWrap = true
-	model.syncMarks()
 	model.resize(80, 24)
 	model.rebuildRows(storedItem{item: provider.Item{ID: selectedID}})
 	return model
@@ -198,7 +198,7 @@ func (m explorerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.openViewMenu()
 			return m, nil
 		case "ctrl+s":
-			m.menu = explorerLayoutMenu{step: layoutMenuSort, cursor: int(m.layout.sortBy)}
+			m.openSortMenu()
 			return m, nil
 		case "ctrl+n":
 			m.openAdd()
@@ -397,7 +397,6 @@ func (m *explorerModel) toggleMark() {
 		m.marks[item.ID] = true
 	}
 	m.moveSelection(1)
-	m.syncMarks()
 }
 
 // toggleVisibleMarks marks every item the filter shows, or unmarks them all
@@ -420,12 +419,10 @@ func (m *explorerModel) toggleVisibleMarks() {
 			}
 		}
 	}
-	m.syncMarks()
 }
 
 func (m *explorerModel) clearMarks() {
 	clear(m.marks)
-	m.syncMarks()
 }
 
 // restoreMarks keeps marks for items that still exist after a refresh.
@@ -435,7 +432,6 @@ func (m *explorerModel) restoreMarks(previous map[string]bool) {
 			m.marks[item.ID] = true
 		}
 	}
-	m.syncMarks()
 }
 
 func (m *explorerModel) moveSelection(step int) {
@@ -447,15 +443,6 @@ func (m *explorerModel) moveSelection(step int) {
 			return
 		}
 	}
-}
-
-// syncMarks updates the list title, which also redraws marked rows.
-func (m *explorerModel) syncMarks() {
-	title := fmt.Sprintf("Stored items (%d)", len(m.items))
-	if n := len(m.marks); n > 0 {
-		title += fmt.Sprintf(" • %d marked", n)
-	}
-	m.list.Title = title
 }
 
 // markedItems returns the marked items and every other item, in list order.
@@ -487,7 +474,7 @@ func (m *explorerModel) syncDetails() {
 
 	item := selected.item
 	content := []string{explorerHeaderStyle.Render(item.Title)}
-	if m.layout.grouping != groupFlat {
+	if m.layout.Grouping != groupFlat {
 		content = append(content, detailRow("Group", m.layout.groupTitle(selected.group)))
 	}
 	content = append(content, "",
@@ -522,7 +509,7 @@ func (m *explorerModel) resize(width, height int) {
 	if m.width >= 76 {
 		leftWidth := max(24, (m.width-1)*34/100)
 		rightWidth := max(1, m.width-leftWidth-1)
-		m.list.SetSize(max(1, leftWidth-2), max(1, bodyHeight-2))
+		m.resizeList(leftWidth, bodyHeight)
 		m.details.SetWidth(max(1, rightWidth-2))
 		m.details.SetHeight(max(1, bodyHeight-2))
 		if m.editing {
@@ -533,7 +520,7 @@ func (m *explorerModel) resize(width, height int) {
 
 	leftHeight := max(4, bodyHeight/2)
 	rightHeight := max(3, bodyHeight-leftHeight)
-	m.list.SetSize(max(1, m.width-2), max(1, leftHeight-2))
+	m.resizeList(m.width, leftHeight)
 	m.details.SetWidth(max(1, m.width-2))
 	m.details.SetHeight(max(1, rightHeight-2))
 	if m.editing {
@@ -541,15 +528,40 @@ func (m *explorerModel) resize(width, height int) {
 	}
 }
 
+func (m explorerModel) listHeader(width, height int) string {
+	title := fmt.Sprintf("Stored items (%d)", len(m.items))
+	marks := ""
+	if n := len(m.marks); n > 0 {
+		marks = fmt.Sprintf(" • %d marked", n)
+	}
+	if height <= 2 {
+		// Keep one row available for the list in short terminals.
+		return ansi.Truncate(explorerHeaderStyle.Render(title)+" "+m.layout.summary(true)+marks, width, "…")
+	}
+	if width >= 58 {
+		return ansi.Truncate(explorerHeaderStyle.Render(title+marks)+"  "+m.layout.summary(false), width, "…")
+	}
+	return explorerHeaderStyle.Render(ansi.Truncate(title+marks, width, "…")) + "\n" +
+		ansi.Truncate(m.layout.summary(false), width, "…")
+}
+
+func (m *explorerModel) resizeList(width, height int) {
+	width, height = max(1, width-2), max(1, height-2)
+	headerHeight := lipgloss.Height(m.listHeader(width, height))
+	m.list.SetSize(width, max(1, height-headerHeight))
+}
+
+func (m explorerModel) listPane(width, height int) string {
+	header := m.listHeader(max(1, width-2), max(1, height-2))
+	return explorerPaneStyle.Width(width).Height(height).Render(header + "\n" + m.list.View())
+}
+
 func (m explorerModel) panes(bodyHeight int) string {
 	width := max(1, m.width)
 	if width >= 76 {
 		leftWidth := max(24, (width-1)*34/100)
 		rightWidth := max(1, width-leftWidth-1)
-		left := explorerPaneStyle.
-			Width(leftWidth).
-			Height(bodyHeight).
-			Render(m.list.View())
+		left := m.listPane(leftWidth, bodyHeight)
 		right := explorerPaneStyle.
 			Width(rightWidth).
 			Height(bodyHeight).
@@ -559,10 +571,7 @@ func (m explorerModel) panes(bodyHeight int) string {
 
 	leftHeight := max(4, bodyHeight/2)
 	rightHeight := max(3, bodyHeight-leftHeight)
-	left := explorerPaneStyle.
-		Width(width).
-		Height(leftHeight).
-		Render(m.list.View())
+	left := m.listPane(width, leftHeight)
 	right := explorerPaneStyle.
 		Width(width).
 		Height(rightHeight).
@@ -587,6 +596,7 @@ func (a *App) TUI(ctx context.Context) error {
 		app:     a,
 		ctx:     ctx,
 	}
+	model.browser.restoreLayout(a.TUIView)
 	program := tea.NewProgram(model, tea.WithContext(ctx), tea.WithInput(a.Console.input), tea.WithOutput(a.Console.Out))
 	model.send = program.Send
 	_, err = program.Run()

@@ -2,9 +2,12 @@ package cli
 
 import (
 	"bytes"
+	"path/filepath"
 	"runtime/debug"
 	"strings"
 	"testing"
+
+	"github.com/kshehadeh/store/internal/config"
 )
 
 func TestVersion(t *testing.T) {
@@ -28,6 +31,37 @@ func TestTUICommandIsRegistered(t *testing.T) {
 	}
 	if cmd.Use != "tui" || !strings.Contains(cmd.Long, "Ctrl-R to rename") || !strings.Contains(cmd.Long, "no\ncommand also opens") {
 		t.Fatalf("tui command = %q, %q", cmd.Use, cmd.Long)
+	}
+}
+
+func TestTUIViewPersistsInConfig(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	t.Setenv("STORE_CONFIG", path)
+	cfg := &config.Config{}
+	if err := cfg.Add("vault", config.Connection{Provider: "1password", Settings: map[string]string{"vault_id": "V1"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.Save(path, cfg); err != nil {
+		t.Fatal(err)
+	}
+	a, err := openApp(newRoot(), nil)
+	if err != nil || a.TUIView != (config.TUIView{}) {
+		t.Fatalf("opening a config without view preferences: %v, %v", a, err)
+	}
+	cfg.RenameGuidance = "kebab-case"
+	if err := config.Save(path, cfg); err != nil {
+		t.Fatal(err)
+	}
+	want := config.TUIView{Grouping: "type", SortBy: "created", Descending: true}
+	if err := a.SaveTUIView(want); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := openApp(newRoot(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reopened.TUIView != want || reopened.RenameGuidance() != "kebab-case" {
+		t.Fatalf("reopened view = %+v, rename guidance = %q", reopened.TUIView, reopened.RenameGuidance())
 	}
 }
 

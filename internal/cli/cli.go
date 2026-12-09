@@ -162,5 +162,14 @@ func openApp(cmd *cobra.Command, console *app.Console) (*app.App, error) {
 			cfg.RenameGuidance = guidance
 			return config.Save(path, cfg)
 		},
+		TUIView: cfg.TUIView,
+		SaveTUIView: func(view config.TUIView) error {
+			cfg, err := config.Load(path)
+			if err != nil {
+				return err
+			}
+			cfg.TUIView = view
+			return config.Save(path, cfg)
+		},
 	}, nil
 }

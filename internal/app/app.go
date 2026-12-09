@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/kshehadeh/store/internal/config"
 	"github.com/kshehadeh/store/internal/provider"
 	"github.com/kshehadeh/store/internal/tags"
 )
@@ -28,6 +29,8 @@ type App struct {
 	// between runs. Either may be nil.
 	RenameGuidance     func() string
 	SaveRenameGuidance func(string) error
+	TUIView            config.TUIView
+	SaveTUIView        func(config.TUIView) error
 }
 
 // Agent is a coding agent that answers a single prompt.

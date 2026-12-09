@@ -7,7 +7,10 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
+	"github.com/kshehadeh/store/internal/config"
 	"github.com/kshehadeh/store/internal/provider"
 )
 
@@ -82,6 +85,51 @@ func TestExplorerSortMenuKeepsSettingsOnRefresh(t *testing.T) {
 	checkExplorerRows(t, s.browser, []string{"b", "a", "c"})
 	if item, ok := s.browser.selectedItem(); !ok || item.ID != "b" {
 		t.Fatalf("refresh lost selection: %q", item.ID)
+	}
+}
+
+func TestExplorerSavesAndRestoresViewSettings(t *testing.T) {
+	items := []provider.Item{
+		{ID: "a", Title: "Alpha", Tags: []string{"store/team"}},
+		{ID: "b", Title: "Beta", Tags: []string{"store/team"}, Updated: time.Unix(1, 0)},
+	}
+	var saved []config.TUIView
+	s := explorerSession{
+		browser: newExplorerModel("vault", items, "", "", ""),
+		app: &App{SaveTUIView: func(view config.TUIView) error {
+			saved = append(saved, view)
+			return nil
+		}},
+	}
+	ctrlV := tea.KeyPressMsg{Code: 'v', Mod: tea.ModCtrl}
+	ctrlS := tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl}
+	down, enter := key(tea.KeyDown), key(tea.KeyEnter)
+	for _, msg := range []tea.Msg{ctrlV, down, enter, enter, ctrlS, down, down, down, enter, down, enter} {
+		s.Update(msg)
+	}
+	want := config.TUIView{Grouping: "tag", SortBy: "updated", Descending: true}
+	if !slices.Equal(saved, []config.TUIView{{Grouping: "tag"}, want}) {
+		t.Fatalf("saved views = %+v", saved)
+	}
+	s.Update(ctrlV)
+	s.Update(key(tea.KeyEscape))
+	if len(saved) != 2 {
+		t.Fatalf("canceling a menu saved a view: %+v", saved)
+	}
+
+	reopened := newExplorerModel("vault", items, "", "", "")
+	reopened.restoreLayout(saved[1])
+	checkExplorerRows(t, reopened, []string{"#team", "b", "a"})
+	view := ansi.Strip(reopened.View().Content)
+	for _, want := range []string{"Stored items (2)", "▦ Tag", "↕ Updated(Desc)", "▸ team"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("reopened view is missing %q:\n%s", want, view)
+		}
+	}
+	reopened.resize(40, 12)
+	view = ansi.Strip(reopened.View().Content)
+	if lipgloss.Width(view) > 40 || lipgloss.Height(view) > 12 || !strings.Contains(view, "▦ Tag ↓ Updated") || !strings.Contains(view, "Beta") {
+		t.Fatalf("short view lost the summary or selected item:\n%s", view)
 	}
 }
 

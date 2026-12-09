@@ -30,7 +30,15 @@ type Config struct {
 	// renames. It is optional.
 	Agent *Agent `json:"agent,omitempty"`
 	// RenameGuidance is the last naming guidance given for a batch rename.
-	RenameGuidance string `json:"renameGuidance,omitempty"`
+	RenameGuidance string  `json:"renameGuidance,omitempty"`
+	TUIView        TUIView `json:"tuiView,omitzero"`
+}
+
+// TUIView stores the browser's grouping and sort preferences.
+type TUIView struct {
+	Grouping   string `json:"grouping,omitempty"`
+	SortBy     string `json:"sortBy,omitempty"`
+	Descending bool   `json:"descending,omitempty"`
 }
 
 // Agent is a coding agent that speaks the Agent Client Protocol over stdio:

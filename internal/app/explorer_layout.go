@@ -8,29 +8,67 @@ import (
 	"time"
 
 	"charm.land/bubbles/v2/list"
-)
 
-type explorerGrouping int
+	"github.com/kshehadeh/store/internal/config"
+)
 
 const (
-	groupFlat explorerGrouping = iota
-	groupByTag
-	groupByType
+	groupFlat   = ""
+	groupByTag  = "tag"
+	groupByType = "type"
 )
-
-type explorerSort int
 
 const (
-	sortByName explorerSort = iota
-	sortByType
-	sortByCreated
-	sortByUpdated
+	sortByName    = ""
+	sortByType    = "type"
+	sortByCreated = "created"
+	sortByUpdated = "updated"
 )
 
-type explorerLayout struct {
-	grouping   explorerGrouping
-	sortBy     explorerSort
-	descending bool
+type explorerLayout config.TUIView
+
+func (m *explorerModel) restoreLayout(view config.TUIView) {
+	if view.Grouping != groupFlat && !slices.Contains(groupingOptions, view.Grouping) {
+		view.Grouping = groupFlat
+	}
+	if !slices.Contains(sortOptions, view.SortBy) {
+		view.SortBy = sortByName
+	}
+	if layout := explorerLayout(view); m.layout != layout {
+		m.layout = layout
+		m.rebuildRows(storedItem{})
+	}
+}
+
+func (layout explorerLayout) summary(compact bool) string {
+	group := "Flat"
+	switch layout.Grouping {
+	case groupByTag:
+		group = "Tag"
+	case groupByType:
+		group = "Type"
+	}
+	sort := "Name"
+	switch layout.SortBy {
+	case sortByType:
+		sort = "Type"
+	case sortByCreated:
+		sort = "Created"
+	case sortByUpdated:
+		sort = "Updated"
+	}
+	if compact {
+		arrow := "↑"
+		if layout.Descending {
+			arrow = "↓"
+		}
+		return "▦ " + group + " " + arrow + " " + sort
+	}
+	direction := "Asc"
+	if layout.Descending {
+		direction = "Desc"
+	}
+	return "▦ " + group + "  ↕ " + sort + "(" + direction + ")"
 }
 
 func (m *explorerModel) rebuildRows(previous storedItem) {
@@ -90,7 +128,7 @@ func (m explorerModel) matchingItems() []storedItem {
 func (layout explorerLayout) rows(items []storedItem) []list.Item {
 	slices.SortFunc(items, layout.compareItems)
 	rows := make([]list.Item, 0, len(items))
-	if layout.grouping == groupFlat {
+	if layout.Grouping == groupFlat {
 		for _, item := range items {
 			rows = append(rows, item)
 		}
@@ -100,7 +138,7 @@ func (layout explorerLayout) rows(items []storedItem) []list.Item {
 	groups := make(map[string][]storedItem)
 	for _, item := range items {
 		var labels []string
-		if layout.grouping == groupByType {
+		if layout.Grouping == groupByType {
 			labels = []string{typeLabel(item.item)}
 		} else {
 			labels = editableStoreTags(item.item.Tags)
@@ -121,7 +159,7 @@ func (layout explorerLayout) rows(items []storedItem) []list.Item {
 	labels := slices.SortedFunc(maps.Keys(groups), func(a, b string) int {
 		return cmp.Or(compareExplorerText(layout.groupTitle(a), layout.groupTitle(b)), strings.Compare(a, b))
 	})
-	if layout.grouping == groupByType && layout.sortBy == sortByType && layout.descending {
+	if layout.Grouping == groupByType && layout.SortBy == sortByType && layout.Descending {
 		slices.Reverse(labels)
 	}
 	for _, label := range labels {
@@ -137,7 +175,7 @@ func (layout explorerLayout) groupTitle(label string) string {
 	if label != "" {
 		return label
 	}
-	if layout.grouping == groupByType {
+	if layout.Grouping == groupByType {
 		return "Unknown type"
 	}
 	return "Untagged"
@@ -149,14 +187,14 @@ func compareExplorerText(a, b string) int {
 
 func (layout explorerLayout) compareItems(a, b storedItem) int {
 	var primary int
-	switch layout.sortBy {
+	switch layout.SortBy {
 	case sortByName:
 		primary = compareExplorerText(a.item.Title, b.item.Title)
 	case sortByType:
 		primary = compareExplorerText(typeLabel(a.item), typeLabel(b.item))
 	case sortByCreated, sortByUpdated:
 		left, right := a.item.Created, b.item.Created
-		if layout.sortBy == sortByUpdated {
+		if layout.SortBy == sortByUpdated {
 			left, right = a.item.Updated, b.item.Updated
 		}
 		// Items without a timestamp stay at the end in either direction.
@@ -168,7 +206,7 @@ func (layout explorerLayout) compareItems(a, b storedItem) int {
 		}
 		primary = left.Compare(right)
 	}
-	if layout.descending {
+	if layout.Descending {
 		primary = -primary
 	}
 	if primary != 0 {

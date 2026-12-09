@@ -13,6 +13,7 @@ import (
 	"github.com/atotto/clipboard"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/kshehadeh/store/internal/config"
 	"github.com/kshehadeh/store/internal/provider"
 )
 
@@ -171,9 +172,14 @@ func (s *explorerSession) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return s, nil
 	}
-	status := s.browser.status
+	status, layout := s.browser.status, s.browser.layout
 	next, cmd := s.browser.Update(msg)
 	s.browser = next.(explorerModel)
+	if s.browser.layout != layout && s.app.SaveTUIView != nil {
+		if err := s.app.SaveTUIView(config.TUIView(s.browser.layout)); err != nil {
+			s.browser.status = "Could not save view settings: " + err.Error()
+		}
+	}
 	if s.browser.status != status {
 		s.browser.resize(s.browser.width, s.browser.height)
 	}
