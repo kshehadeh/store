@@ -173,12 +173,14 @@ type opItem struct {
 	Title     string    `json:"title"`
 	Category  string    `json:"category"`
 	Tags      []string  `json:"tags"`
+	CreatedAt string    `json:"created_at"`
 	UpdatedAt string    `json:"updated_at"`
 	Fields    []opField `json:"fields"`
 	Files     []opFile  `json:"files"`
 }
 
 func (o opItem) toItem() provider.Item {
+	created, _ := time.Parse(time.RFC3339, o.CreatedAt)
 	updated, _ := time.Parse(time.RFC3339, o.UpdatedAt)
 	return provider.Item{
 		ID:       o.ID,
@@ -186,6 +188,7 @@ func (o opItem) toItem() provider.Item {
 		Category: categoryLabel(o.Category),
 		Kind:     kindOf(o.Category),
 		Tags:     o.Tags,
+		Created:  created,
 		Updated:  updated,
 	}
 }

@@ -421,22 +421,29 @@ func (s *explorerSession) complete(r explorerResult) {
 		return
 	}
 	if r.refreshed {
+		selected, _ := s.browser.list.SelectedItem().(storedItem)
 		selectedID := r.item.ID
 		if r.action == explorerCreate {
 			selectedID = r.created.id
 		}
-		query := s.browser.query
+		if selected.item.ID != selectedID {
+			selected = storedItem{item: provider.Item{ID: selectedID}}
+		}
 		if r.clearQuery {
-			query = ""
+			s.browser.filter.Reset()
+			s.browser.query = ""
 		}
-		w, h, marks := s.browser.width, s.browser.height, s.browser.marks
-		s.browser = newExplorerModel(s.browser.location, r.items, selectedID, query, r.status)
+		s.browser.items = r.items
 		// A batch rename finishes the marked work; other actions keep marks.
-		if r.action != explorerApplyRenames {
-			s.browser.restoreMarks(marks)
+		marks := s.browser.marks
+		s.browser.marks = map[string]bool{}
+		if r.action == explorerApplyRenames {
+			marks = nil
 		}
-		s.browser.resize(w, h)
-	} else if r.err == nil && (r.action == explorerSaveEdit || r.action == explorerCreate || r.action == explorerReplace) {
+		s.browser.restoreMarks(marks)
+		s.browser.rebuildRows(selected)
+	}
+	if r.refreshed || r.err == nil && (r.action == explorerSaveEdit || r.action == explorerCreate || r.action == explorerReplace) {
 		s.browser.editing = false
 		s.browser.closeAdd()
 	}

@@ -32,6 +32,7 @@ type Item struct {
 	Category string // provider category for display, e.g. "Login"
 	Kind     Kind
 	Tags     []string
+	Created  time.Time
 	Updated  time.Time
 }
 

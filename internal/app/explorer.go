@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 
 	"charm.land/bubbles/v2/list"
@@ -34,7 +35,8 @@ const (
 )
 
 type storedItem struct {
-	item provider.Item
+	item  provider.Item
+	group string
 	// marks is shared by every item in the browser, keyed by item ID.
 	marks map[string]bool
 }
@@ -57,6 +59,21 @@ func (i storedItem) FilterValue() string {
 	}, " ")
 }
 
+type explorerGroupLabel string
+
+func (label explorerGroupLabel) FilterValue() string { return string(label) }
+
+type explorerDelegate struct{ list.DefaultDelegate }
+
+func (d explorerDelegate) Render(w io.Writer, m list.Model, index int, item list.Item) {
+	if label, ok := item.(explorerGroupLabel); ok {
+		title := ansi.Truncate(singleLine(string(label)), max(0, m.Width()-1), "…")
+		fmt.Fprint(w, " "+explorerHeaderStyle.Render(title))
+		return
+	}
+	d.DefaultDelegate.Render(w, m, index, item)
+}
+
 type explorerModel struct {
 	location string
 	list     list.Model
@@ -76,6 +93,9 @@ type explorerModel struct {
 	// action.
 	items []provider.Item
 	marks map[string]bool
+
+	layout explorerLayout
+	menu   explorerLayoutMenu
 
 	editing              bool
 	editItem             provider.Item
@@ -100,24 +120,16 @@ var (
 )
 
 func newExplorerModel(location string, items []provider.Item, selectedID, query, status string) explorerModel {
-	marks := map[string]bool{}
-	listItems := make([]list.Item, len(items))
-	for i, item := range items {
-		listItems[i] = storedItem{item: item, marks: marks}
-	}
-
 	delegate := list.NewDefaultDelegate()
 	delegate.ShowDescription = false
 	delegate.SetSpacing(0)
-	itemList := list.New(listItems, delegate, 30, 12)
-	itemList.Filter = explorerFilter(items)
-	itemList.Title = fmt.Sprintf("Stored items (%d)", len(items))
+	itemList := list.New(nil, explorerDelegate{delegate}, 30, 12)
 	itemList.Styles.TitleBar = itemList.Styles.TitleBar.PaddingBottom(0)
 	itemList.SetShowStatusBar(false)
 	itemList.SetShowHelp(false)
 	itemList.SetShowPagination(false)
 	itemList.SetShowFilter(false)
-	itemList.FilterInput.CharLimit = 0
+	itemList.SetFilteringEnabled(false)
 	itemList.DisableQuitKeybindings()
 	filter := textinput.New()
 	filter.Prompt = "Filter: "
@@ -127,13 +139,6 @@ func newExplorerModel(location string, items []provider.Item, selectedID, query,
 	if query != "" {
 		filter.SetValue(query)
 		filter.CursorEnd()
-		itemList.SetFilterText(query)
-	}
-	for i, item := range itemList.VisibleItems() {
-		if selected, ok := item.(storedItem); ok && selected.item.ID == selectedID {
-			itemList.Select(i)
-			break
-		}
 	}
 
 	model := explorerModel{
@@ -144,11 +149,12 @@ func newExplorerModel(location string, items []provider.Item, selectedID, query,
 		query:    query,
 		status:   status,
 		items:    items,
-		marks:    marks,
+		marks:    map[string]bool{},
 	}
 	model.details.SoftWrap = true
+	model.syncMarks()
 	model.resize(80, 24)
-	model.syncDetails()
+	model.rebuildRows(storedItem{item: provider.Item{ID: selectedID}})
 	return model
 }
 
@@ -179,6 +185,21 @@ func (m explorerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "ctrl+c":
 			m.finish(explorerQuit)
 			return m, tea.Quit
+		}
+		if m.menu.step != layoutMenuClosed {
+			m.updateLayoutMenu(msg.String())
+			if m.menu.step == layoutMenuClosed {
+				return m, textinput.Blink
+			}
+			return m, nil
+		}
+		switch msg.String() {
+		case "ctrl+v":
+			m.openViewMenu()
+			return m, nil
+		case "ctrl+s":
+			m.menu = explorerLayoutMenu{step: layoutMenuSort, cursor: int(m.layout.sortBy)}
+			return m, nil
 		case "ctrl+n":
 			m.openAdd()
 			return m, nil
@@ -223,9 +244,8 @@ func (m explorerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "esc":
 			if m.filter.Value() != "" {
 				m.filter.Reset()
-				m.list.SetFilterText("")
 				m.query = ""
-				m.syncDetails()
+				m.rebuildRows(storedItem{})
 				return m, nil
 			}
 			if len(m.marks) > 0 {
@@ -235,24 +255,27 @@ func (m explorerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			m.finish(explorerQuit)
 			return m, tea.Quit
-		case "up", "down":
-			var cmd tea.Cmd
-			m.list, cmd = m.list.Update(msg)
-			m.syncDetails()
-			return m, cmd
+		case "up":
+			m.moveSelection(-1)
+			return m, nil
+		case "down":
+			m.moveSelection(1)
+			return m, nil
 		case "pgup", "pgdown":
 			var cmd tea.Cmd
 			m.details, cmd = m.details.Update(msg)
 			return m, cmd
 		}
 	}
+	if m.menu.step != layoutMenuClosed {
+		return m, nil
+	}
 
 	var cmd tea.Cmd
 	m.filter, cmd = m.filter.Update(msg)
 	if query := m.filter.Value(); query != m.query {
 		m.query = query
-		m.list.SetFilterText(m.query)
-		m.syncDetails()
+		m.rebuildRows(storedItem{})
 	}
 	return m, cmd
 }
@@ -274,6 +297,8 @@ func (m explorerModel) View() tea.View {
 		view.Content = overlayContent(view.Content, m.editModalView(), m.width, m.height)
 	} else if m.add.step != addInactive {
 		view.Content = overlayContent(view.Content, m.addModalView(), m.width, m.height)
+	} else if m.menu.step != layoutMenuClosed {
+		view.Content = overlayContent(view.Content, m.layoutMenuView(), m.width, m.height)
 	}
 	return view
 }
@@ -317,6 +342,7 @@ func (m explorerModel) hints(width int) string {
 		{"↑↓ select", 2}, {"Tab mark", 6}, {"Ctrl+A mark all", 1}, {"Enter pull", 9}, {"Ctrl+O open", 9},
 		{"Ctrl+N add", 5}, {"Ctrl+U replace", 4}, {"Ctrl+E edit", 7}, {rename, 8},
 		{"Ctrl+D delete", 4}, {esc, 3},
+		{"Ctrl+V view", 7}, {"Ctrl+S sort", 7},
 	}
 	sep := "  "
 	if width < 64 {
@@ -370,9 +396,8 @@ func (m *explorerModel) toggleMark() {
 	} else {
 		m.marks[item.ID] = true
 	}
-	m.list.CursorDown()
+	m.moveSelection(1)
 	m.syncMarks()
-	m.syncDetails()
 }
 
 // toggleVisibleMarks marks every item the filter shows, or unmarks them all
@@ -404,13 +429,24 @@ func (m *explorerModel) clearMarks() {
 }
 
 // restoreMarks keeps marks for items that still exist after a refresh.
-func (m *explorerModel) restoreMarks(marks map[string]bool) {
+func (m *explorerModel) restoreMarks(previous map[string]bool) {
 	for _, item := range m.items {
-		if marks[item.ID] {
+		if previous[item.ID] {
 			m.marks[item.ID] = true
 		}
 	}
 	m.syncMarks()
+}
+
+func (m *explorerModel) moveSelection(step int) {
+	rows := m.list.Items()
+	for i := m.list.Index() + step; i >= 0 && i < len(rows); i += step {
+		if _, ok := rows[i].(storedItem); ok {
+			m.list.Select(i)
+			m.syncDetails()
+			return
+		}
+	}
 }
 
 // syncMarks updates the list title, which also redraws marked rows.
@@ -443,27 +479,27 @@ func (m explorerModel) selectedItem() (provider.Item, bool) {
 }
 
 func (m *explorerModel) syncDetails() {
-	item, ok := m.selectedItem()
+	selected, ok := m.list.SelectedItem().(storedItem)
 	if !ok {
 		m.details.SetContent("No stored items match this filter.")
 		return
 	}
 
-	updated := "-"
-	if !item.Updated.IsZero() {
-		updated = item.Updated.Local().Format("2006-01-02 15:04")
+	item := selected.item
+	content := []string{explorerHeaderStyle.Render(item.Title)}
+	if m.layout.grouping != groupFlat {
+		content = append(content, detailRow("Group", m.layout.groupTitle(selected.group)))
 	}
-	content := []string{
-		explorerHeaderStyle.Render(item.Title),
-		"",
+	content = append(content, "",
 		detailRow("Type", typeLabel(item)),
 		detailRow("Category", orDash(item.Category)),
 		detailRow("Host", orDash(hostOf(item.Tags))),
 		detailRow("Source", orDash(sourceOf(item.Tags))),
 		detailRow("Tags", orDash(displayTags(item.Tags))),
-		detailRow("Updated", updated),
+		detailRow("Created", formatExplorerDate(item.Created)),
+		detailRow("Updated", formatExplorerDate(item.Updated)),
 		detailRow("ID", item.ID),
-	}
+	)
 	m.details.SetContent(strings.Join(content, "\n"))
 	m.details.GotoTop()
 }

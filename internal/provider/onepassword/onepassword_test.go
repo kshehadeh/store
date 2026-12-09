@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kshehadeh/store/internal/provider"
 )
@@ -123,7 +124,7 @@ func TestItemLink(t *testing.T) {
 
 func TestListMapsCategories(t *testing.T) {
 	r := &recorder{out: map[string]string{"item list": `[
-		{"id":"1","title":"a","category":"DOCUMENT","tags":["store/x"],"updated_at":"2026-01-02T03:04:05.123Z"},
+		{"id":"1","title":"a","category":"DOCUMENT","tags":["store/x"],"created_at":"2025-01-02T03:04:05Z","updated_at":"2026-01-02T03:04:05.123Z"},
 		{"id":"2","title":"b","category":"SECURE_NOTE"},
 		{"id":"3","title":"c","category":"API_CREDENTIAL"}]`}}
 	a, _ := New(r, map[string]string{"vault_id": "V1"})
@@ -133,6 +134,9 @@ func TestListMapsCategories(t *testing.T) {
 	}
 	if items[0].Kind != provider.KindDocument || items[0].Updated.IsZero() || items[1].Kind != provider.KindNote || items[2].Category != "API Credential" {
 		t.Errorf("items = %+v", items)
+	}
+	if items[0].Created.Format(time.RFC3339) != "2025-01-02T03:04:05Z" || !items[1].Created.IsZero() {
+		t.Errorf("unexpected creation dates: %v, %v", items[0].Created, items[1].Created)
 	}
 	if slices.Contains(r.calls[0].args, "--account") {
 		t.Error("--account passed without an account")

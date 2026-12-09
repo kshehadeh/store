@@ -193,17 +193,17 @@ func TestExplorerMarksItems(t *testing.T) {
 	for _, d := range batchDetails() {
 		items = append(items, d.Item)
 	}
-	m := newExplorerModel("vault", items, "a", "", "")
+	m := newExplorerModel("vault", items, "c", "", "")
 	m.resize(100, 30)
 	next, _ := m.Update(keyPress(tea.KeyTab))
 	m = next.(explorerModel)
-	if !m.marks["a"] || len(m.marks) != 1 {
+	if !m.marks["c"] || len(m.marks) != 1 {
 		t.Fatalf("marks = %v", m.marks)
 	}
 	if item, _ := m.selectedItem(); item.ID != "b" {
 		t.Fatalf("cursor did not advance: %s", item.ID)
 	}
-	if view := m.View().Content; !strings.Contains(view, "● Root env") || !strings.Contains(view, "1 marked") {
+	if view := m.View().Content; !strings.Contains(view, "● api-token") || !strings.Contains(view, "1 marked") {
 		t.Fatalf("mark is not shown:\n%s", view)
 	}
 
@@ -291,6 +291,7 @@ func TestSessionBatchRenameReviewAndApply(t *testing.T) {
 	s, messages := newBatchSession(t, p, agent)
 
 	s.Update(keyPress(tea.KeyTab))
+	s.Update(keyPress(tea.KeyUp))
 	s.Update(keyPress(tea.KeyTab))
 	_, cmd := s.Update(tea.KeyPressMsg{Code: 'r', Mod: tea.ModCtrl})
 	if cmd == nil || !s.busy {

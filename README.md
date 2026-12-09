@@ -137,6 +137,12 @@ and other 1Password tags are preserved. Esc clears the filter, then any marks,
 then quits, and Ctrl-C quits. PgUp/PgDn scroll the details pane. On narrow terminals, the panes
 stack vertically.
 
+Ctrl-V opens the view picker: choose **Flat List** or **Group By**, then
+**By Tag** or **By Type**. Items with multiple store tags appear in each
+matching group and share the same mark. Items without store labels appear under
+**Untagged**. The default is alphabetical by name. Ctrl-S lets you sort by name,
+type, creation date, or update date, in ascending or descending order.
+
 For 1Password, Ctrl-O opens a private link to the selected item without
 leaving the TUI. Your system may hand the link off to the 1Password app or
 open it in your browser. You still need access to the item. On Linux, this
